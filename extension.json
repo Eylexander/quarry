@@ -1,0 +1,29 @@
+{
+    "$schema": "./node_modules/@pterodactyl/sdk/manifest.schema.json",
+    "id": "quarry",
+    "name": "Quarry",
+    "version": "0.1.0",
+    "icon": "blocks",
+    "requires": {
+        "panel": "^2.0.0",
+        "sdk": ">=2.0.0 <3.0",
+        "php": "^8.3"
+    },
+    "description": "Manage Minecraft mods, plugins, modpacks and server settings from the panel.",
+    "provider": "Quarry\\QuarryProvider",
+    "ui": {
+        "entry": "dist/client.js",
+        "mode": "native",
+        "prefix": "qy",
+        "screens": [
+            {
+                "id": "content",
+                "area": "server",
+                "path": "content",
+                "nav": { "label": "Mods & Plugins", "icon": "blocks" },
+                "permission": ["ext.quarry.view"],
+                "when": { "runtime": true }
+            }
+        ]
+    }
+}

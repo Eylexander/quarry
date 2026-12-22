@@ -1,0 +1,11 @@
+{
+    "description": "Manage Minecraft mods, plugins, modpacks and server settings from the panel.",
+    "autoload": {
+        "psr-4": {
+            "Quarry\\": "src/"
+        }
+    },
+    "config": {
+        "autoloader-suffix": "QuarryExtension"
+    }
+}

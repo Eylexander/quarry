@@ -1,0 +1,114 @@
+# Local development stack. Every port is bound to this machine only and the
+# credentials are throwaway: never reuse this file for a real panel.
+name: quarry-dev
+
+x-database: &database
+  DB_HOST: db
+  DB_PORT: "3306"
+  DB_USERNAME: quarry
+  DB_PASSWORD: quarry-dev-only
+
+x-extension: &extension
+  - ../extension.json:/app/extensions/quarry/extension.json
+  - ../composer.json:/app/extensions/quarry/composer.json
+  - ../src:/app/extensions/quarry/src
+  - ../routes:/app/extensions/quarry/routes
+  - ../database:/app/extensions/quarry/database
+  - ../dist:/app/extensions/quarry/dist
+
+services:
+  db:
+    image: mariadb:11.4
+    command: ["--innodb-buffer-pool-size=96M", "--performance-schema=OFF"]
+    environment:
+      MARIADB_RANDOM_ROOT_PASSWORD: "yes"
+      MARIADB_USER: quarry
+      MARIADB_PASSWORD: quarry-dev-only
+      MARIADB_DATABASE: panel
+    volumes:
+      - db:/var/lib/mysql
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  cache:
+    image: redis:7.4-alpine
+
+  # The released panel, with the extension mounted for trying it in a browser.
+  panel:
+    image: ghcr.io/pterodactyl/panel:v2.0.0
+    depends_on:
+      db: { condition: service_healthy }
+      cache: { condition: service_started }
+    ports: ["127.0.0.1:8088:80"]
+    environment:
+      <<: *database
+      DB_DATABASE: panel
+      APP_URL: http://localhost:8088
+      APP_ENV: local
+      APP_DEBUG: "true"
+      APP_ENVIRONMENT_ONLY: "true"
+      APP_TIMEZONE: UTC
+      APP_SERVICE_AUTHOR: dev@example.com
+      CACHE_STORE: redis
+      SESSION_DRIVER: redis
+      SESSION_CONNECTION: sessions
+      QUEUE_CONNECTION: redis
+      REDIS_HOST: cache
+      MAIL_MAILER: log
+      RECAPTCHA_ENABLED: "false"
+      LARAVEL_OPTIMIZE: "false"
+    volumes: *extension
+
+  # A real node. It starts game servers as sibling containers, hence the Docker socket.
+  wings:
+    image: ghcr.io/pterodactyl/wings:v1.13.6
+    profiles: [wings]
+    tty: true
+    environment: { TZ: UTC, WINGS_UID: "988", WINGS_GID: "988", WINGS_USERNAME: pterodactyl }
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/docker/containers:/var/lib/docker/containers
+      - /var/lib/pterodactyl:/var/lib/pterodactyl
+      - /tmp/pterodactyl:/tmp/pterodactyl
+      - ../.dev/wings:/etc/pterodactyl
+
+  # The panel source with its dev dependencies, for running PHP tests.
+  tests:
+    image: ghcr.io/pterodactyl/panel:v2.0.0
+    depends_on:
+      db: { condition: service_healthy }
+    entrypoint: ["sleep", "infinity"]
+    init: true
+    working_dir: /panel
+    environment:
+      <<: *database
+      DB_DATABASE: testing
+      COMPOSER_ALLOW_SUPERUSER: "1"
+      APP_KEY: base64:cXVhcnJ5LWRldi1vbmx5LWtleS0zMi1ieXRlcyEhISE=
+      HASHIDS_SALT: quarry-dev-only
+      REDIS_HOST: cache
+      QUARRY_DIR: /ext
+      APP_ENV: testing
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+    volumes:
+      - ../.dev/panel:/panel
+      - panel-vendor:/panel/vendor
+      - composer-cache:/root/.composer
+      - ..:/quarry:ro
+      - ../tests/php:/panel/tests/Quarry
+      - ../extension.json:/ext/quarry/extension.json
+      - ../composer.json:/ext/quarry/composer.json
+      - ../src:/ext/quarry/src
+      - ../routes:/ext/quarry/routes
+      - ../database:/ext/quarry/database
+
+volumes:
+  db:
+  panel-vendor:
+  composer-cache:
