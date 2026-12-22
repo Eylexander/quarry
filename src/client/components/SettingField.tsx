@@ -1,6 +1,7 @@
-import { Input, NumberInput, PasswordInput, Select, Switch, TextArea } from '@pterodactyl/sdk';
+import { Input, NumberInput, Select, Switch, TextArea } from '@pterodactyl/sdk';
 import type { Setting } from '../api';
 import { useText } from '../text';
+import SecretField from './SecretField';
 
 interface Props {
     setting: Setting;
@@ -53,7 +54,7 @@ function Control({ setting, value, disabled, onChange, id, describedBy }: Props 
         case 'motd':
             return <TextArea {...common} rows={2} value={value} onChange={(event) => onChange(event.target.value)} />;
         case 'secret':
-            return <PasswordInput {...common} noun={setting.label} autoComplete='off' value={value} onValueChange={onChange} />;
+            return <SecretField {...common} label={setting.label} value={value} onChange={onChange} />;
         default:
             return <Input {...common} value={value} onChange={(event) => onChange(event.target.value)} />;
     }

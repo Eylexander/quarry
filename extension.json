@@ -2,7 +2,7 @@
     "$schema": "./node_modules/@pterodactyl/sdk/manifest.schema.json",
     "id": "quarry",
     "name": "Quarry",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "icon": "blocks",
     "requires": {
         "panel": "^2.0.0",

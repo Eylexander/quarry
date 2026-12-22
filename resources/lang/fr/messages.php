@@ -251,6 +251,8 @@ return [
         'yours' => 'Le vôtre',
         'keep_theirs' => 'Garder l’actuel',
         'use_mine' => 'Utiliser le mien',
+        'show' => 'Afficher :title',
+        'hide' => 'Masquer :title',
         'hidden' => '(masqué)',
         'empty' => '(vide)',
         'on' => 'Activé',

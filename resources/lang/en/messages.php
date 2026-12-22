@@ -251,6 +251,8 @@ return [
         'yours' => 'Yours',
         'keep_theirs' => 'Keep theirs',
         'use_mine' => 'Use mine',
+        'show' => 'Show :title',
+        'hide' => 'Hide :title',
         'hidden' => '(hidden)',
         'empty' => '(empty)',
         'on' => 'On',

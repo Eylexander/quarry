@@ -83,6 +83,18 @@ test('shows each setting with its explanation, and what the panel sets as read-o
     expect(field('Password').type).toBe('password');
 });
 
+test('shows a password only when asked, and lets it be changed', async () => {
+    await show();
+    openTab('Advanced');
+    click('Show Password');
+    expect(field('Password').type).toBe('text');
+    type('Password', 'swordfish');
+    click('Hide Password');
+    expect(field('Password').type).toBe('password');
+    click('Save');
+    await waitFor(() => expect(saved()).toEqual([{ key: 'rcon.password', from: 'hunter2', to: 'swordfish' }]));
+});
+
 test('saves only what was changed, across tabs', async () => {
     await show();
     type('Message', ' Hi ');
