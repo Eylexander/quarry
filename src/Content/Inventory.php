@@ -6,16 +6,15 @@ namespace Quarry\Content;
 
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Str;
-use Pterodactyl\Contracts\Files\ListsDirectories;
-use Pterodactyl\Exceptions\Http\Connection\DaemonConnectionException;
 use Pterodactyl\Models\Server;
 use Quarry\Models\ContentFile;
 use Quarry\Platform\Software;
+use Quarry\Wings\ServerFolder;
 
 /** Keeps the stored list of jars in step with the folder on the server, which is always right. */
 final readonly class Inventory
 {
-    public function __construct(private ListsDirectories $directories) {}
+    public function __construct(private ServerFolder $folder) {}
 
     /** @return Collection<int, ContentFile> */
     public function sync(Server $server, Software $software): Collection
@@ -46,7 +45,7 @@ final readonly class Inventory
                 ...$jar,
                 'status' => ContentFile::PENDING,
                 'sha512' => null, 'source' => null, 'project_id' => null, 'version_id' => null,
-                'title' => null, 'version' => null, 'icon_url' => null,
+                'title' => null, 'version' => null, 'icon_url' => null, 'details' => null,
             ]);
         }
 
@@ -65,21 +64,11 @@ final readonly class Inventory
     /** @return array<string, array{path: string, size: int, modified: string}> by path hash */
     private function jars(Server $server, string $folder): array
     {
-        try {
-            $entries = $this->directories->list($server, '/'.$folder);
-        } catch (DaemonConnectionException $exception) {
-            // A server that never started has no folder yet.
-            throw_unless($exception->getStatusCode() === 404, $exception);
-
-            return [];
-        }
-
         $jars = [];
-        foreach ($entries as $entry) {
-            $name = $entry['name'] ?? '';
-            if (($entry['file'] ?? false) && preg_match('/\.jar(?:\.disabled)?$/D', $name) === 1) {
+        foreach ($this->folder->files($server, $folder) as $name => $file) {
+            if (preg_match('/\.jar(?:\.disabled)?$/D', (string) $name) === 1) {
                 $path = $folder.'/'.$name;
-                $jars[sha1($path)] = ['path' => $path, 'size' => $entry['size'] ?? 0, 'modified' => $entry['modified'] ?? ''];
+                $jars[sha1($path)] = ['path' => $path, ...$file];
             }
         }
 

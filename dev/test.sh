@@ -1,16 +1,40 @@
 #!/bin/sh
 # Runs inside the "tests" container: sh /quarry/dev/test.sh [pest arguments]
-# Unit and feature tests are independent, so they run side by side.
+# The unit tests and both halves of the feature tests run side by side, the halves each on a
+# database of their own.
 cd /panel || exit 1
-if [ -z "$SKIP_MIGRATIONS" ]; then
-    { php artisan migrate:fresh --seed --force && php artisan migrate --force --realpath --path=/ext/quarry/database/migrations; } > /tmp/migrate.log 2>&1 \
-        || { tail -30 /tmp/migrate.log; exit 1; }
+
+# Rebuilding the databases takes most of the time, so only do it when a migration changed.
+migrations=$(cat /ext/quarry/database/migrations/* | sha1sum)
+if [ "$migrations" != "$(cat /tmp/migrated 2>/dev/null)" ]; then
+    for database in testing testing_b; do
+        export DB_DATABASE=$database
+        { php artisan migrate:fresh --seed --force && php artisan migrate --force --realpath --path=/ext/quarry/database/migrations; } > /tmp/migrate-$database.log 2>&1 \
+            || { tail -30 /tmp/migrate-$database.log; exit 1; }
+    done
+    echo "$migrations" > /tmp/migrated
 fi
-pest() { php -d memory_limit=1G vendor/bin/pest --bootstrap vendor/autoload.php --colors=never "$@"; }
-pest tests/Quarry/Unit > /tmp/unit.log 2>&1 & unit=$!
-pest tests/Quarry/Feature "$@" > /tmp/feature.log 2>&1 & feature=$!
-wait $unit; u=$?
-wait $feature; f=$?
-echo "== unit (exit $u)"; [ $u = 0 ] && tail -4 /tmp/unit.log || tail -60 /tmp/unit.log
-echo "== feature (exit $f)"; [ $f = 0 ] && tail -40 /tmp/feature.log || grep -vE '^#[0-9]+ ' /tmp/feature.log | tail -${LINES_SHOWN:-120}
-[ $u = 0 ] && [ $f = 0 ]
+
+run() { # name database paths... -- pest arguments
+    name=$1; export DB_DATABASE=$2; shift 2
+    php -d memory_limit=1G vendor/bin/pest --bootstrap vendor/autoload.php --colors=never "$@" > /tmp/$name.log 2>&1
+    echo $? > /tmp/$name.exit
+}
+cd tests/Quarry/Feature && changes=tests/Quarry/Feature/ChangeTest.php && others=$(ls *Test.php | grep -v ChangeTest | sed 's#^#tests/Quarry/Feature/#') && cd /panel || exit 1
+run unit testing tests/Quarry/Unit &
+run changes testing $changes "$@" &
+run others testing_b $others "$@" &
+wait
+
+failed=0
+for name in unit changes others; do
+    code=$(cat /tmp/$name.exit)
+    echo "== $name (exit $code)"
+    if [ "$code" = 0 ]; then
+        tail -4 /tmp/$name.log
+    else
+        failed=1
+        grep -vE '^#[0-9]+ |✓' /tmp/$name.log | tail -"${LINES_SHOWN:-120}"
+    fi
+done
+exit $failed

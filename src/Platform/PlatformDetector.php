@@ -36,6 +36,23 @@ final readonly class PlatformDetector
         return new Platform(Software::tryFrom($software ?? ''), $minecraft, $manual);
     }
 
+    public function supported(Server $server): Platform
+    {
+        $platform = $this->detect($server);
+        abort_unless($platform->software instanceof Software, 409, 'Quarry does not support the software this server runs.');
+
+        return $platform;
+    }
+
+    /** The platform, when it is known well enough to choose files for it. */
+    public function known(Server $server): Platform
+    {
+        $platform = $this->supported($server);
+        abort_if($platform->minecraft === null, 409, 'Quarry does not know which Minecraft version this server runs.');
+
+        return $platform;
+    }
+
     public function setMinecraft(Server $server, string $minecraft): Platform
     {
         $current = $this->detect($server);

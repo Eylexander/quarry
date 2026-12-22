@@ -130,6 +130,12 @@ Platform detection, tab visibility, jar scan and hashing job, Modrinth lookup in
 - Install with recursive required dependencies, cycle protection and conflict warnings
 - Update one or all (`POST /version_files/update`), enable/disable, remove, add file, restart banner
 
+**As built (2026-12-22)**
+- Progress and the "one change at a time" rule share one row per server, `quarry_changes`. It holds the steps, so a stopped worker or an unreachable node is picked up where it left off. `ExtensionJobProgress` is not used.
+- Instead of an `is_dependency` flag, each file stores the published version it is. "Needed by" is worked out from that, so it is also right for files that were installed by hand.
+- Downloads run in the background on the node and are followed by file size. The old jar is moved aside as `x.jar.quarry-old` until the new one is in place.
+- Wings answers 500, not 404, for a missing file or folder.
+
 ### Phase 3: server settings
 - `server.properties` parser that keeps comments, order and unknown keys, and changes only the edited lines
 - Typed form with explanations. Keys the egg rewrites at boot (port, IP) are read-only.
@@ -138,6 +144,7 @@ Platform detection, tab visibility, jar scan and hashing job, Modrinth lookup in
 
 ### Phase 4: Modrinth modpacks (Fabric/Quilt)
 - Read `modrinth.index.json`, skip files marked unsupported on servers, let the user choose optional ones, apply `overrides` then `server-overrides`
+- **Do not trust the pack's `env` alone.** Prominence II marks all 408 listed mods as required on servers, while Modrinth marks 91 of those versions as client-only. Look every file up by hash and leave those out by default, with the list shown.
 - Preview what will be added, replaced and removed before anything changes
 - **Version mismatch:** a pack needs an exact Minecraft version, and version switching is out of scope. Installation is blocked with the exact values to set on the Startup page. An older loader gives a warning.
 - Requires the server to be stopped. Takes a panel backup first and waits for it to finish. If the server has no backup slots, the user must explicitly confirm; existing backups are never rotated out.

@@ -7,6 +7,7 @@ namespace Quarry;
 use Pterodactyl\Events\Server\OperationCompleted;
 use Pterodactyl\Extensions\ExtensionProvider;
 use Quarry\Content\Inventory;
+use Quarry\Models\Change;
 use Quarry\Platform\PlatformDetector;
 
 final class QuarryProvider extends ExtensionProvider
@@ -24,6 +25,7 @@ final class QuarryProvider extends ExtensionProvider
             if ($event->operation === 'delete' && $event->successful) {
                 $this->app->make(Inventory::class)->forget($event->serverUuid);
                 $this->app->make(PlatformDetector::class)->forget($event->serverUuid);
+                Change::query()->whereKey($event->serverUuid)->delete();
             }
         });
     }

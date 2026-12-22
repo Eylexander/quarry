@@ -12,23 +12,27 @@ const lithium: ContentItem = {
     size: 700_000,
     status: 'known',
     version: '0.11.2',
+    version_id: 'lithium-1',
+    needed_by: [],
     project: { id: 'gvQqBUqZ', title: 'Lithium', icon: null, url: 'https://modrinth.com/project/gvQqBUqZ' },
 };
-const own: ContentItem = { ...lithium, path: 'mods/own.jar.disabled', name: 'own.jar', enabled: false, status: 'unknown', version: null, project: null };
+const own: ContentItem = { ...lithium, path: 'mods/own.jar.disabled', name: 'own.jar', enabled: false, status: 'unknown', version: null, version_id: null, project: null };
 
 const content = (change: Partial<Content> = {}): Content => ({
     platform: { supported: true, software: 'fabric', label: 'Fabric', minecraft: '1.20.1', folder: 'mods', manual: false },
     items: [lithium, own],
     scan: { remaining: 0, error: null },
+    change: null,
+    restart: false,
     ...change,
 });
 
-const server = createTestServer();
+const server = createTestServer({ owner: true, permissions: ['*'] });
 let host: ExtensionTestHost;
 const show = (answer: Content | Error) => {
     const get = vi.spyOn(http, 'get');
     if (answer instanceof Error) get.mockRejectedValue(answer);
-    else get.mockResolvedValue({ data: answer });
+    else get.mockImplementation(async (url) => ({ data: url.endsWith('/updates') ? [] : answer }));
     render(<ContentScreen />, { wrapper: host.Wrapper });
     return get;
 };
@@ -51,7 +55,7 @@ test('lists known, unknown and disabled files', async () => {
     expect(screen.getByText('0.11.2 · lithium.jar')).toBeTruthy();
     expect(screen.getByText('own.jar')).toBeTruthy();
     expect(screen.getByText('Not on Modrinth')).toBeTruthy();
-    expect(screen.getByText('Off')).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'own.jar' }).getAttribute('aria-checked')).toBe('false');
     expect(screen.getByText('2 mods · Fabric 1.20.1')).toBeTruthy();
 });
 
@@ -92,7 +96,7 @@ test('a failed request is shown and can be retried', async () => {
     const retry = await screen.findByRole('button', { name: 'Try again' });
     expect(screen.getByText('Could not list the installed files')).toBeTruthy();
 
-    get.mockResolvedValue({ data: content() });
+    get.mockImplementation(async (url) => ({ data: url.endsWith('/updates') ? [] : content() }));
     fireEvent.click(retry);
     expect(await screen.findByText('Lithium')).toBeTruthy();
 });

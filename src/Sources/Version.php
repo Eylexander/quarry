@@ -1,0 +1,188 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Quarry\Sources;
+
+use Carbon\CarbonImmutable;
+use Quarry\Platform\Platform;
+use Quarry\Platform\Software;
+
+/**
+ * A published version of a mod or plugin.
+ *
+ * @phpstan-type Dependency array{project_id: string|null, version_id: string|null, file_name: string|null, dependency_type: string}
+ */
+final readonly class Version
+{
+    /** From the most to the least stable. */
+    public const array CHANNELS = ['release', 'beta', 'alpha'];
+
+    private const string FILE_HOST = 'cdn.modrinth.com';
+
+    private const array NOT_FOR_SERVERS = ['client_only', 'singleplayer_only'];
+
+    /** Builds of one version for several loaders are published minutes apart. */
+    private const int SAME_RELEASE_SECONDS = 86_400;
+
+    /**
+     * @param  list<string>  $loaders
+     * @param  list<string>  $minecraft
+     * @param  list<Dependency>  $dependencies
+     * @param  array{name: string, url: string, size: int, sha512: string}|null  $file  null when there is none that is safe to install
+     */
+    private function __construct(
+        public string $id,
+        public string $projectId,
+        public string $number,
+        public string $channel,
+        public string $published,
+        public array $loaders,
+        public array $minecraft,
+        public ?string $environment,
+        public array $dependencies,
+        public ?array $file,
+    ) {}
+
+    /** @param array<string, mixed> $data as Modrinth sends it, or from toArray() */
+    public static function fromModrinth(array $data): self
+    {
+        return new self(
+            $data['id'],
+            $data['project_id'],
+            $data['version_number'],
+            $data['version_type'] ?? 'release',
+            $data['date_published'],
+            $data['loaders'] ?? [],
+            $data['game_versions'] ?? [],
+            $data['environment'] ?? null,
+            array_map(fn (array $dependency): array => [
+                'project_id' => $dependency['project_id'] ?? null,
+                'version_id' => $dependency['version_id'] ?? null,
+                'file_name' => $dependency['file_name'] ?? null,
+                'dependency_type' => $dependency['dependency_type'],
+            ], $data['dependencies'] ?? []),
+            self::chooseFile($data['files'] ?? []),
+        );
+    }
+
+    /**
+     * The newest version. Of builds published together, the one for the closest loader.
+     *
+     * @param  list<self>  $versions
+     * @param  list<string>  $loaders  the closest first
+     */
+    public static function newest(array $versions, array $loaders): ?self
+    {
+        if ($versions === []) {
+            return null;
+        }
+
+        $latest = max(array_map(fn (self $version): int => $version->publishedAt(), $versions));
+        $together = array_filter($versions, fn (self $version): bool => $latest - $version->publishedAt() < self::SAME_RELEASE_SECONDS);
+        usort($together, fn (self $a, self $b): int => [$a->distance($loaders), $b->publishedAt()] <=> [$b->distance($loaders), $a->publishedAt()]);
+
+        return $together[0];
+    }
+
+    /**
+     * Only the versions of the most stable channel there is.
+     *
+     * @param  list<self>  $versions
+     * @return list<self>
+     */
+    public static function mostStable(array $versions): array
+    {
+        foreach (self::CHANNELS as $channel) {
+            $found = array_values(array_filter($versions, fn (self $version): bool => $version->channel === $channel));
+            if ($found !== []) {
+                return $found;
+            }
+        }
+
+        return [];
+    }
+
+    public function runsOn(Platform $platform): bool
+    {
+        return $platform->software instanceof Software
+            && $this->file !== null
+            && ! in_array($this->environment, self::NOT_FOR_SERVERS, true)
+            && array_intersect($platform->software->loaders(), $this->loaders) !== []
+            && in_array($platform->minecraft, $this->minecraft, true);
+    }
+
+    public function publishedAt(): int
+    {
+        return CarbonImmutable::parse($this->published)->getTimestamp();
+    }
+
+    /** @return list<Dependency> */
+    public function dependenciesOf(string $type): array
+    {
+        return array_values(array_filter($this->dependencies, fn (array $dependency): bool => $dependency['dependency_type'] === $type));
+    }
+
+    /** @return array<string, mixed> in Modrinth's format, without what Quarry does not use */
+    public function toArray(): array
+    {
+        return [
+            'id' => $this->id,
+            'project_id' => $this->projectId,
+            'version_number' => $this->number,
+            'version_type' => $this->channel,
+            'date_published' => $this->published,
+            'loaders' => $this->loaders,
+            'game_versions' => $this->minecraft,
+            'environment' => $this->environment,
+            'dependencies' => $this->dependencies,
+            'files' => $this->file === null ? [] : [[
+                'filename' => $this->file['name'],
+                'url' => $this->file['url'],
+                'size' => $this->file['size'],
+                'primary' => true,
+                'hashes' => ['sha512' => $this->file['sha512']],
+            ]],
+        ];
+    }
+
+    /** @param list<string> $loaders */
+    private function distance(array $loaders): int
+    {
+        $matches = array_keys(array_intersect($loaders, $this->loaders));
+
+        return $matches === [] ? count($loaders) : min($matches);
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $files
+     * @return array{name: string, url: string, size: int, sha512: string}|null
+     */
+    private static function chooseFile(array $files): ?array
+    {
+        usort($files, fn (array $a, array $b): int => ($b['primary'] ?? false) <=> ($a['primary'] ?? false));
+        foreach ($files as $file) {
+            $name = $file['filename'] ?? '';
+            $url = $file['url'] ?? '';
+            $sha512 = $file['hashes']['sha512'] ?? '';
+            $size = $file['size'] ?? 0;
+            // Sources and other extras have a type; the file to install has none.
+            if (($file['file_type'] ?? null) === null
+                && self::isSafeName($name)
+                && parse_url($url, PHP_URL_SCHEME) === 'https'
+                && parse_url($url, PHP_URL_HOST) === self::FILE_HOST
+                && $size > 0
+                && preg_match('/^[0-9a-f]{128}$/D', $sha512) === 1) {
+                return ['name' => $name, 'url' => $url, 'size' => $size, 'sha512' => $sha512];
+            }
+        }
+
+        return null;
+    }
+
+    /** The name becomes a file on the server, so it must stay inside its folder. */
+    private static function isSafeName(string $name): bool
+    {
+        return strlen($name) <= 200 && preg_match('/^[^.\/\\\\\x00-\x1f\x7f][^\/\\\\\x00-\x1f\x7f]*\.jar$/D', $name) === 1;
+    }
+}

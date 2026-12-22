@@ -6,7 +6,7 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
-// Both tables are a cache of what is on the server. Rows are keyed by server uuid, not id,
+// The first two tables are a cache of what is on the server. Rows are keyed by server uuid, not id,
 // because the panel only reports the uuid once a server is deleted.
 return new class extends Migration
 {
@@ -18,6 +18,7 @@ return new class extends Migration
             $table->string('software', 32)->nullable();
             $table->string('minecraft', 32)->nullable();
             $table->boolean('manual')->default(false);
+            $table->timestamp('changed_at')->nullable();
             $table->timestamps();
         });
 
@@ -37,13 +38,27 @@ return new class extends Migration
             $table->string('title')->nullable();
             $table->string('version')->nullable();
             $table->text('icon_url')->nullable();
+            $table->json('details')->nullable();
             $table->timestamps();
             $table->unique(['server_uuid', 'path_hash']);
+        });
+
+        Schema::create('quarry_changes', function (Blueprint $table): void {
+            $table->uuid('server_uuid')->primary();
+            $table->unsignedInteger('user_id');
+            $table->string('status', 16);
+            $table->json('steps');
+            $table->unsignedInteger('position')->default(0);
+            $table->string('phase', 16)->default('start');
+            $table->json('state');
+            $table->text('error')->nullable();
+            $table->timestamps();
         });
     }
 
     public function down(): void
     {
+        Schema::dropIfExists('quarry_changes');
         Schema::dropIfExists('quarry_files');
         Schema::dropIfExists('quarry_servers');
     }

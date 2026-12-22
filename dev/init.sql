@@ -1,2 +1,4 @@
 CREATE DATABASE IF NOT EXISTS testing;
+CREATE DATABASE IF NOT EXISTS testing_b;
 GRANT ALL PRIVILEGES ON testing.* TO 'quarry'@'%';
+GRANT ALL PRIVILEGES ON testing_b.* TO 'quarry'@'%';

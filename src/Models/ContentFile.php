@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Quarry\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Quarry\Sources\ModrinthSource;
+use Quarry\Sources\Version;
 
 /**
  * A jar on a server, with what is known about its contents.
@@ -22,6 +24,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string|null $title
  * @property string|null $version
  * @property string|null $icon_url
+ * @property array<string, mixed>|null $details the published version, as Version::toArray() gives it
  */
 final class ContentFile extends Model
 {
@@ -45,7 +48,7 @@ final class ContentFile extends Model
 
     protected $guarded = [];
 
-    protected $casts = ['size' => 'int'];
+    protected $casts = ['size' => 'int', 'details' => 'array'];
 
     public function isEnabled(): bool
     {
@@ -58,8 +61,22 @@ final class ContentFile extends Model
         return basename($this->path, self::DISABLED_SUFFIX);
     }
 
-    /** @return array<string, mixed> */
-    public function payload(): array
+    /** Whether the scan has not reached this file yet. */
+    public function isWaiting(): bool
+    {
+        return in_array($this->status, [self::PENDING, self::HASHED], true);
+    }
+
+    public function release(): ?Version
+    {
+        return $this->details === null ? null : Version::fromModrinth($this->details);
+    }
+
+    /**
+     * @param  list<string>  $neededBy  titles
+     * @return array<string, mixed>
+     */
+    public function payload(array $neededBy): array
     {
         return [
             'path' => $this->path,
@@ -68,11 +85,13 @@ final class ContentFile extends Model
             'size' => $this->size,
             'status' => $this->status,
             'version' => $this->version,
+            'version_id' => $this->version_id,
+            'needed_by' => $neededBy,
             'project' => $this->project_id === null ? null : [
                 'id' => $this->project_id,
                 'title' => $this->title ?? $this->name(),
                 'icon' => $this->icon_url,
-                'url' => 'https://modrinth.com/project/'.$this->project_id,
+                'url' => ModrinthSource::projectUrl($this->project_id),
             ],
         ];
     }

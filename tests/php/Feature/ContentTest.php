@@ -87,6 +87,15 @@ test('removed jars disappear and an empty or missing folder is an empty list', f
     expect(DB::table('quarry_files')->where('server_uuid', $this->server->uuid)->count())->toBe(0);
 });
 
+test('a node that cannot list the folder is an error, not an empty list', function (): void {
+    $this->world->put('mods/a.jar', 'one');
+    $this->actingAs($this->user)->getJson("{$this->url}/content")->assertOk();
+
+    $this->world->listingBroken = 'mods';
+    $this->getJson("{$this->url}/content")->assertStatus(500);
+    expect(DB::table('quarry_files')->where('server_uuid', $this->server->uuid)->count())->toBe(1);
+});
+
 test('Modrinth being down still lists the files and is reported', function (): void {
     $this->world->put('mods/a.jar', 'one');
     $this->world->modrinthDown = true;

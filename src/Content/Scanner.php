@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Cache;
 use Pterodactyl\Models\Server;
 use Quarry\Models\ContentFile;
 use Quarry\Sources\ModrinthSource;
+use Quarry\Sources\SourceUnavailable;
 use Quarry\Wings\ServerFiles;
 use RuntimeException;
 
@@ -77,7 +78,7 @@ final readonly class Scanner
 
         try {
             $found = $this->source->identify($files->pluck('sha512')->unique()->values()->all());
-        } catch (ConnectionException|RequestException) {
+        } catch (SourceUnavailable) {
             return false;
         }
 

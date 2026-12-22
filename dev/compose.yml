@@ -68,12 +68,15 @@ services:
     image: ghcr.io/pterodactyl/wings:v1.13.6
     profiles: [wings]
     tty: true
+    # For uploads, which the browser sends straight to the node.
+    ports: ["127.0.0.1:8080:8080"]
     environment: { TZ: UTC, WINGS_UID: "988", WINGS_GID: "988", WINGS_USERNAME: pterodactyl }
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /var/lib/docker/containers:/var/lib/docker/containers
       - /var/lib/pterodactyl:/var/lib/pterodactyl
       - /tmp/pterodactyl:/tmp/pterodactyl
+      - /run/wings:/run/wings
       - ../.dev/wings:/etc/pterodactyl
 
   # The panel source with its dev dependencies, for running PHP tests.
