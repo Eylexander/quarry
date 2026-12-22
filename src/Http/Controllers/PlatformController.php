@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 use Pterodactyl\Models\Server;
 use Quarry\Platform\EggReader;
 use Quarry\Platform\PlatformDetector;
+use Quarry\Text;
 
 final readonly class PlatformController
 {
@@ -16,7 +17,8 @@ final readonly class PlatformController
 
     public function show(Request $request, Server $server): JsonResponse
     {
-        abort_unless($request->user()->can('ext.quarry.view', $server), 403);
+        // Both tabs ask this to know whether to show themselves.
+        abort_unless($request->user()->can('ext.quarry.view', $server) || $request->user()->can('ext.quarry.settings', $server), 403);
 
         return new JsonResponse($this->detector->detect($server)->payload());
     }
@@ -26,7 +28,7 @@ final readonly class PlatformController
         abort_unless($request->user()->can('ext.quarry.content', $server), 403);
         $input = $request->validate(['minecraft' => ['required', 'string', 'max:32', function (string $attribute, mixed $value, callable $fail): void {
             if (! is_string($value) || ! EggReader::isVersion($value)) {
-                $fail('Enter a version such as 1.21.4.');
+                $fail(Text::get('errors.version_invalid'));
             }
         }]]);
 

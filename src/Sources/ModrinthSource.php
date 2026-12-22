@@ -10,7 +10,9 @@ use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Quarry\Modpacks\PackVersion;
 use Quarry\Platform\Platform;
+use Quarry\Platform\Software;
 
 /** Every method throws SourceUnavailable when Modrinth cannot be reached or refuses. */
 final class ModrinthSource
@@ -22,7 +24,7 @@ final class ModrinthSource
     public const int PER_PAGE = 20;
 
     /** Modrinth asks for a name it can recognise. It gets no user, server or panel details. */
-    public const string USER_AGENT = 'quarry-pterodactyl/0.1.0';
+    public const string USER_AGENT = 'quarry-pterodactyl/1.0.0';
 
     private const int BATCH = 100;
 
@@ -78,10 +80,49 @@ final class ModrinthSource
     /** @return array{items: list<array<string, mixed>>, total: int} */
     public function search(Platform $platform, string $query, string $sort, int $page): array
     {
+        return $this->find(rtrim($platform->software->folder(), 's'), $platform->software, $platform->minecraft, $query, $sort, $page);
+    }
+
+    /**
+     * @param  string|null  $minecraft  null for any version
+     * @return array{items: list<array<string, mixed>>, total: int}
+     */
+    public function searchPacks(Software $software, ?string $minecraft, string $query, string $sort, int $page): array
+    {
+        return $this->find('modpack', $software, $minecraft, $query, $sort, $page);
+    }
+
+    /** @return list<PackVersion>|null for servers, the newest first; null when there is no such project */
+    public function packVersions(string $projectId, Software $software): ?array
+    {
+        $versions = $this->send(fn (PendingRequest $request): Response => $request->get('/project/'.rawurlencode($projectId).'/version', [
+            'loaders' => $this->list($software->loaders()),
+            'include_changelog' => 'false',
+        ]), missing: true);
+        if ($versions === null) {
+            return null;
+        }
+
+        $packs = array_values(array_filter(array_map(PackVersion::fromModrinth(...), $versions)));
+        usort($packs, fn (PackVersion $a, PackVersion $b): int => $b->published <=> $a->published);
+
+        return $packs;
+    }
+
+    public function packVersion(string $id): ?PackVersion
+    {
+        $found = $this->send(fn (PendingRequest $request): Response => $request->get('/versions', ['ids' => $this->list([$id])]));
+
+        return $found === [] ? null : PackVersion::fromModrinth($found[0]);
+    }
+
+    /** @return array{items: list<array<string, mixed>>, total: int} */
+    private function find(string $type, Software $software, ?string $minecraft, string $query, string $sort, int $page): array
+    {
         $facets = $this->list([
-            ['project_type:'.rtrim($platform->software->folder(), 's')],
-            array_map(fn (string $loader): string => 'categories:'.$loader, $platform->software->loaders()),
-            ['versions:'.$platform->minecraft],
+            ['project_type:'.$type],
+            array_map(fn (string $loader): string => 'categories:'.$loader, $software->loaders()),
+            ...($minecraft === null ? [] : [['versions:'.$minecraft]]),
             ['environment!=client_only'],
             ['environment!=singleplayer_only'],
         ]);

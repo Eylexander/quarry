@@ -27,6 +27,12 @@ enum Software: string
         };
     }
 
+    /** Whether each world keeps the difficulty it was made with, whatever server.properties says. */
+    public function keepsDifficultyPerWorld(): bool
+    {
+        return $this === self::Paper || $this === self::Purpur;
+    }
+
     /**
      * The Modrinth loaders whose files run on this software, the closest match first.
      *

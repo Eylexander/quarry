@@ -7,6 +7,7 @@ namespace Quarry\Jobs;
 use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Traits\Localizable;
 use Pterodactyl\Facades\LogTarget;
 use Pterodactyl\Models\Server;
 use Pterodactyl\Models\User;
@@ -19,6 +20,7 @@ use Quarry\Platform\Software;
 /** Works on a server's change for a while and queues itself again if there is more. */
 final class ApplyChange implements ShouldBeUniqueUntilProcessing, ShouldQueue
 {
+    use Localizable;
     use Queueable;
 
     private const int SECONDS = 15;
@@ -30,7 +32,13 @@ final class ApplyChange implements ShouldBeUniqueUntilProcessing, ShouldQueue
 
     public int $uniqueFor = 120;
 
-    public function __construct(private readonly string $serverUuid) {}
+    /** A job does not know which language its errors have to be in, so it is told. */
+    private readonly string $language;
+
+    public function __construct(private readonly string $serverUuid, ?string $language = null)
+    {
+        $this->language = $language ?? app()->getLocale();
+    }
 
     public function uniqueId(): string
     {
@@ -58,14 +66,14 @@ final class ApplyChange implements ShouldBeUniqueUntilProcessing, ShouldQueue
             }
 
             try {
-                return $installer->run($server, $software, $change, self::SECONDS);
+                return $this->withLocale($this->language, fn (): bool => $installer->run($server, $software, $change, self::SECONDS));
             } finally {
                 LogTarget::reset();
             }
         });
 
         if ($more) {
-            self::dispatch($this->serverUuid);
+            self::dispatch($this->serverUuid, $this->language);
         }
     }
 }

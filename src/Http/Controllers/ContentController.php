@@ -11,17 +11,20 @@ use Illuminate\Http\Response;
 use Pterodactyl\Models\Server;
 use Quarry\Content\Inventory;
 use Quarry\Content\RestartCheck;
+use Quarry\Content\SameMod;
 use Quarry\Content\Scanner;
 use Quarry\Content\UpdateChecker;
 use Quarry\Jobs\ApplyChange;
 use Quarry\Jobs\ScanContent;
 use Quarry\Models\Change;
 use Quarry\Models\ContentFile;
+use Quarry\Models\ServerPack;
 use Quarry\Platform\PlatformDetector;
+use Quarry\Sources\Catalog;
 
 final readonly class ContentController
 {
-    public function __construct(private PlatformDetector $detector, private Inventory $inventory, private Scanner $scanner, private RestartCheck $restart, private UpdateChecker $updates) {}
+    public function __construct(private PlatformDetector $detector, private Inventory $inventory, private Scanner $scanner, private RestartCheck $restart, private UpdateChecker $updates, private Catalog $catalog) {}
 
     public function index(Request $request, Server $server): JsonResponse
     {
@@ -39,13 +42,20 @@ final readonly class ContentController
             ScanContent::dispatch($server->uuid);
         }
 
+        if ($error === 'curseforge') {
+            // Without CurseForge, everything else still works.
+            $remaining = $files->whereIn('status', [ContentFile::PENDING, ContentFile::HASHED])->count();
+        }
+
         $neededBy = $this->neededBy($files);
 
         return new JsonResponse([
             'platform' => $platform->payload(),
+            'sources' => $this->catalog->sources(),
             'items' => $files->map(fn (ContentFile $file): array => $file->payload($neededBy[$file->project_id] ?? []))->all(),
             'scan' => ['remaining' => $remaining, 'error' => $error],
             'change' => $change?->payload(),
+            'pack' => ServerPack::payloadOf($server->uuid),
             'restart' => $this->restart->isNeeded($server),
         ]);
     }
@@ -77,7 +87,7 @@ final readonly class ContentController
         $neededBy = [];
         foreach ($files as $file) {
             foreach ($file->isEnabled() ? $file->release()?->dependenciesOf('required') ?? [] : [] as $dependency) {
-                $neededBy[$dependency['project_id']][] = $file->title ?? $file->name();
+                $neededBy[SameMod::meeting($files, $dependency)][] = $file->title ?? $file->name();
             }
         }
 

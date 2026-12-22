@@ -1,9 +1,10 @@
 import { http } from '@pterodactyl/sdk';
-import { createExtensionTestHost, createTestServer, type ExtensionTestHost } from '@pterodactyl/sdk/testing';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createExtensionTestHost, createTestServer, type ExtensionTestHost, type ExtensionTestHostOptions } from '@pterodactyl/sdk/testing';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import type { Content, ContentItem, Plan, PlannedChange, Update } from '../api';
-import ContentScreen from './ContentScreen';
+import type { ConfigPlace, Content, ContentItem, Plan, PlannedChange, Update } from '../api';
+import { textsIn } from '../../../tests/client/texts';
+import MinecraftScreen from './MinecraftScreen';
 
 const item = (name: string, change: Partial<ContentItem> = {}): ContentItem => ({
     path: `mods/${name}.jar`,
@@ -29,15 +30,15 @@ const planned = (name: string, change: Partial<PlannedChange> = {}): PlannedChan
 });
 const plan = (change: Partial<Plan> = {}): Plan => ({ changes: [planned('sodium')], enable: [], missing: [], conflicts: [], ...change });
 
-let answers: { content: Content; updates: Update[]; plan: Plan };
+let answers: { content: Content; updates: Update[]; plan: Plan; places: ConfigPlace[] };
 let post: ReturnType<typeof vi.spyOn>;
 let host: ExtensionTestHost;
 const originalAdapter = http.defaults.adapter;
-const show = (permissions = ['*']) => {
+const show = (permissions = ['*'], options: ExtensionTestHostOptions = {}) => {
     const server = createTestServer({ owner: permissions.includes('*'), permissions });
-    host = createExtensionTestHost({ extensionId: 'quarry', prefix: 'qy', server });
+    host = createExtensionTestHost({ extensionId: 'quarry', prefix: 'qy', server, ...options });
     host.queryClient.setDefaultOptions({ queries: { retry: false } });
-    render(<ContentScreen />, { wrapper: host.Wrapper });
+    render(<MinecraftScreen />, { wrapper: host.Wrapper });
     return server.attributes.uuid;
 };
 /** The last request to an endpoint of Quarry. */
@@ -48,15 +49,21 @@ beforeEach(() => {
         content: {
             platform: { supported: true, software: 'fabric', label: 'Fabric', minecraft: '1.20.1', folder: 'mods', manual: false },
             items: [item('sodium'), item('api', { needed_by: ['SODIUM', 'IRIS'] })],
+            sources: ['modrinth'],
             scan: { remaining: 0, error: null },
             change: null,
+            pack: null,
             restart: false,
         },
         updates: [],
         plan: plan(),
+        places: [],
     };
     vi.spyOn(http, 'get').mockImplementation(async (url) => {
+        if (url.endsWith('/texts')) return { data: textsIn('en') };
+        if (url.endsWith('/platform')) return { data: answers.content.platform };
         if (url.endsWith('/updates')) return { data: answers.updates };
+        if (url.endsWith('/content/config')) return { data: answers.places };
         if (url.endsWith('/browse'))
             return {
                 data: {
@@ -127,7 +134,10 @@ test('a mod is found and installed with what it needs', async () => {
     answers.plan = plan({
         changes: [planned('lib', { needed_by: ['IRIS'] }), planned('iris')],
         enable: [{ path: 'mods/off.jar.disabled', title: 'OFF', needed_by: ['IRIS'] }],
-        missing: [{ title: 'Ghost', url: 'https://modrinth.com/project/ghost', needed_by: ['IRIS'] }],
+        missing: [
+            { title: 'Ghost', url: 'https://modrinth.com/project/ghost', blocked: false, needed_by: ['IRIS'] },
+            { title: 'Closed', url: 'https://www.curseforge.com/minecraft/mc-mods/closed/files/7', blocked: true, needed_by: ['IRIS'] },
+        ],
         conflicts: [{ title: 'IRIS', with: 'OPTIFAB' }],
     });
     show();
@@ -139,7 +149,9 @@ test('a mod is found and installed with what it needs', async () => {
     const dialog = await screen.findByRole('dialog');
     expect(await within(dialog).findByText('LIB')).toBeTruthy();
     expect(within(dialog).getByText('OFF')).toBeTruthy();
-    expect(within(dialog).getByRole('link', { name: 'Ghost' })).toBeTruthy();
+    expect(within(dialog).getByRole('link', { name: 'Ghost, needed by IRIS' })).toBeTruthy();
+    expect(within(dialog).getByText('Download these yourself')).toBeTruthy();
+    expect(within(dialog).getByRole('link', { name: 'Closed, needed by IRIS' }).getAttribute('href')).toContain('/closed/files/7');
     expect(within(dialog).getByText('IRIS does not work together with OPTIFAB.')).toBeTruthy();
     expect(sent('/content/plan')).toEqual({ project: 'iris' });
 
@@ -204,7 +216,7 @@ test('another version can be chosen', async () => {
 });
 
 test('a running change shows its progress and blocks other changes', async () => {
-    answers.content.change = { status: 'running', done: 1, total: 4, current: 'Lithium', percent: 50, error: null };
+    answers.content.change = { status: 'running', done: 1, total: 4, current: 'Lithium', percent: 50, stage: null, removes: false, error: null };
     show();
     expect((await screen.findByText(/Lithium/)).textContent).toContain('2 of 4');
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('38');
@@ -221,7 +233,7 @@ test('while files are identified, they can be turned off but not updated', async
 });
 
 test('a failed change says what happened and can be dismissed', async () => {
-    answers.content.change = { status: 'failed', done: 1, total: 4, current: 'Lithium', percent: 0, error: 'lithium.jar could not be downloaded completely.' };
+    answers.content.change = { status: 'failed', done: 1, total: 4, current: 'Lithium', percent: 0, stage: null, removes: false, error: 'lithium.jar could not be downloaded completely.' };
     const remove = vi.spyOn(http, 'delete').mockResolvedValue({});
     show();
     expect(await screen.findByText(/lithium.jar could not be downloaded completely/)).toBeTruthy();
@@ -280,4 +292,80 @@ test.each([['sodium.jar'], ['notes.txt']])('%s is not uploaded', async (name) =>
     fireEvent.change(await screen.findByLabelText('Add a file'), { target: { files: [new File(['x'], name)] } });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(fetch).not.toHaveBeenCalled();
+});
+
+test('CurseForge can be searched when there is a key for it', async () => {
+    answers.content.sources = ['modrinth', 'curseforge'];
+    answers.content.items.push(item('own', { status: 'unknown', project: null }));
+    const get = vi.mocked(http.get).getMockImplementation()!;
+    vi.mocked(http.get).mockImplementation(async (url, config) =>
+        (config?.params as { source?: string } | undefined)?.source === 'curseforge'
+            ? { data: { items: [{ id: 'cf-7', title: 'Closed', description: '', author: 'a', downloads: 1, icon: null, url: 'https://www.curseforge.com/closed', blocked: true }], page: 1, per_page: 20, total: 1 } }
+            : get(url, config),
+    );
+    show();
+    expect(await screen.findByText('Not on Modrinth or CurseForge')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Browse' }));
+    await screen.findByText('Iris');
+
+    const sources = screen.getByRole('combobox', { name: 'Where to search' });
+    act(() => sources.focus());
+    fireEvent.keyDown(sources, { key: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: 'CurseForge' }));
+    expect((await screen.findByRole('link', { name: 'Download page of Closed' })).getAttribute('href')).toBe('https://www.curseforge.com/closed');
+    expect(screen.queryByRole('button', { name: 'Install Closed' })).toBeNull();
+    expect(screen.getByRole('searchbox', { name: 'Search CurseForge' })).toBeTruthy();
+});
+
+test('an update that has to be downloaded by hand is a link, and not part of updating all', async () => {
+    answers.updates = [
+        { path: 'mods/sodium.jar', version_id: 'sodium-2', version: '2.0' },
+        { path: 'mods/api.jar', version_id: 'cf-2', version: '3.0', url: 'https://www.curseforge.com/api/files/2' },
+    ];
+    show();
+
+    expect((await screen.findByRole('link', { name: 'Download API 3.0' })).getAttribute('href')).toBe('https://www.curseforge.com/api/files/2');
+    fireEvent.click(screen.getByRole('button', { name: 'Update all (1)' }));
+    await waitFor(() => expect(sent('/content/plan')).toEqual({ versions: ['sodium-2'] }));
+});
+
+test('the settings of a mod open in the file manager', async () => {
+    answers.places = [{ path: 'config/sodium.toml', directory: false }];
+    show();
+    const { pathname } = host.location();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Settings of SODIUM' }));
+    await waitFor(() => expect(host.location().pathname).toBe(`${pathname}/files/edit`));
+    expect(vi.mocked(http.get)).toHaveBeenCalledWith(expect.stringMatching(/\/content\/config$/), { params: { path: 'mods/sodium.jar' } });
+});
+
+test('with several places for its settings, the user picks one', async () => {
+    answers.places = [
+        { path: 'config/sodium', directory: true },
+        { path: 'config/sodium.toml', directory: false },
+    ];
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Settings of SODIUM' }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('link', { name: 'config/sodium/' }).getAttribute('href')).toMatch(/\/files#\/config\/sodium$/);
+    expect(within(dialog).getByRole('link', { name: 'config/sodium.toml' }).getAttribute('href')).toMatch(/\/files\/edit#\/config\/sodium\.toml$/);
+});
+
+test('who may not read files gets no way to settings', async () => {
+    show(['ext.quarry.view', 'ext.quarry.content']);
+    await screen.findByText('SODIUM');
+    expect(screen.queryByRole('button', { name: 'Settings of SODIUM' })).toBeNull();
+});
+
+test('only administrators are led to the settings of Quarry', async () => {
+    show();
+    await screen.findByText('SODIUM');
+    expect(screen.queryByRole('link', { name: 'Quarry settings' })).toBeNull();
+    cleanup();
+    host.dispose();
+
+    const date = new Date(0);
+    show(['*'], { user: { uuid: 'a', username: 'admin', email: 'admin@example.test', language: 'en', rootAdmin: true, useTotp: false, createdAt: date, updatedAt: date } });
+    expect((await screen.findByRole('link', { name: 'Quarry settings' })).getAttribute('href')).toBe('/panel/extensions');
 });

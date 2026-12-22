@@ -3,7 +3,8 @@ import { createExtensionTestHost, createTestServer, type ExtensionTestHost } fro
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { Content, ContentItem } from '../api';
-import ContentScreen from './ContentScreen';
+import { textsIn } from '../../../tests/client/texts';
+import MinecraftScreen from './MinecraftScreen';
 
 const lithium: ContentItem = {
     path: 'mods/lithium.jar',
@@ -21,8 +22,10 @@ const own: ContentItem = { ...lithium, path: 'mods/own.jar.disabled', name: 'own
 const content = (change: Partial<Content> = {}): Content => ({
     platform: { supported: true, software: 'fabric', label: 'Fabric', minecraft: '1.20.1', folder: 'mods', manual: false },
     items: [lithium, own],
+    sources: ['modrinth'],
     scan: { remaining: 0, error: null },
     change: null,
+    pack: null,
     restart: false,
     ...change,
 });
@@ -31,9 +34,13 @@ const server = createTestServer({ owner: true, permissions: ['*'] });
 let host: ExtensionTestHost;
 const show = (answer: Content | Error) => {
     const get = vi.spyOn(http, 'get');
-    if (answer instanceof Error) get.mockRejectedValue(answer);
-    else get.mockImplementation(async (url) => ({ data: url.endsWith('/updates') ? [] : answer }));
-    render(<ContentScreen />, { wrapper: host.Wrapper });
+    get.mockImplementation(async (url) => {
+        if (url.endsWith('/texts')) return { data: textsIn('en') };
+        if (url.endsWith('/platform')) return { data: answer instanceof Error ? content().platform : answer.platform };
+        if (answer instanceof Error) throw answer;
+        return { data: url.endsWith('/updates') ? [] : answer };
+    });
+    render(<MinecraftScreen />, { wrapper: host.Wrapper });
     return get;
 };
 

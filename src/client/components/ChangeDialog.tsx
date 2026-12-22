@@ -1,8 +1,10 @@
-import { Alert, Badge, Button, Dialog, Spinner, bytesToString, formatDate, httpErrorToHuman } from '@pterodactyl/sdk';
+import { Alert, Badge, Button, Dialog, Spinner, bytesToString, httpErrorToHuman } from '@pterodactyl/sdk';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { planQuery, useApplyPlan, versionsQuery, type Plan, type PlanRequest, type PlannedChange } from '../api';
+import { useText, type Translate } from '../text';
 import ProjectIcon from './ProjectIcon';
+import PublishedOn from './PublishedOn';
 
 export interface ChangeRequest {
     title: string;
@@ -15,6 +17,7 @@ export interface ChangeRequest {
 
 /** Shows everything a change involves and asks once. */
 export default function ChangeDialog({ uuid, title, request: initial, project, choose = false, onClose }: ChangeRequest & { uuid: string; onClose: () => void }) {
+    const t = useText();
     const [request, setRequest] = useState(initial);
     const [choosing, setChoosing] = useState(choose);
     const { data: plan, error, isFetching } = useQuery(planQuery(uuid, request));
@@ -34,21 +37,21 @@ export default function ChangeDialog({ uuid, title, request: initial, project, c
                     </Alert>
                 )}
                 {plan ? <PlanDetails plan={plan} /> : !error && <Spinner centered />}
-                {nothing && <p>This is already installed. Nothing has to change.</p>}
+                {nothing && <p>{t('plan.nothing')}</p>}
             </div>
             <Dialog.Footer>
                 {project && !choosing && (
                     <Button.Text className='qy:mr-auto' onClick={() => setChoosing(true)}>
-                        Other versions
+                        {t('plan.other_versions')}
                     </Button.Text>
                 )}
-                <Button.Text onClick={onClose}>Cancel</Button.Text>
+                <Button.Text onClick={onClose}>{t('cancel')}</Button.Text>
                 <Button
                     disabled={!plan || nothing || isFetching}
                     isLoading={apply.isPending}
                     onClick={() => plan && apply.mutate(plan, { onSuccess: onClose })}
                 >
-                    {choosing && plan?.changes.some((change) => change.replaces) ? 'Change version' : plan ? actionLabel(plan) : 'Install'}
+                    {choosing && plan?.changes.some((change) => change.replaces) ? t('change_version') : plan ? actionLabel(t, plan) : t('install')}
                 </Button>
             </Dialog.Footer>
         </Dialog>
@@ -58,47 +61,29 @@ export default function ChangeDialog({ uuid, title, request: initial, project, c
 const selected = (request: PlanRequest, plan: Plan | undefined, project: string) =>
     'versions' in request ? request.versions[0] : plan?.changes.find((change) => change.project.id === project)?.version_id;
 
-function actionLabel({ changes }: Plan) {
+function actionLabel(t: Translate, { changes }: Plan) {
     const replaced = changes.filter((change) => change.replaces !== null).length;
     const added = changes.length - replaced;
-    if (replaced === 0) return added > 1 ? `Install ${added}` : 'Install';
-    const update = replaced > 1 ? `Update ${replaced}` : 'Update';
-    return added > 0 ? `${update} and install ${added} more` : update;
+    if (replaced === 0) return added > 1 ? t('plan.install_many', { count: added }) : t('install');
+    const update = replaced > 1 ? t('plan.update_many', { count: replaced }) : t('plan.update');
+    return added > 0 ? t('plan.update_and_install', { update, count: added }) : update;
 }
 
-const neededBy = (titles: string[]) => (titles.length > 0 ? `Needed by ${titles.join(', ')}` : null);
+const neededBy = (t: Translate, titles: string[]) => (titles.length > 0 ? t('plan.needed_by', { titles: titles.join(', ') }) : null);
 
 function PlanDetails({ plan }: { plan: Plan }) {
+    const t = useText();
     return (
         <>
             {plan.conflicts.length > 0 && (
-                <Alert type='warning' title='These do not go together'>
+                <Alert type='warning' title={t('plan.conflicts')}>
                     {plan.conflicts.map((conflict) => (
-                        <p key={`${conflict.title} ${conflict.with}`}>
-                            {conflict.title} does not work together with {conflict.with}.
-                        </p>
+                        <p key={`${conflict.title} ${conflict.with}`}>{t('plan.conflict', conflict)}</p>
                     ))}
                 </Alert>
             )}
-            {plan.missing.length > 0 && (
-                <Alert type='warning' title='Not available for this server'>
-                    <p>The server may not start without these. You would have to add them yourself.</p>
-                    <ul className='qy:mt-2 qy:list-disc qy:pl-5'>
-                        {plan.missing.map((missing) => (
-                            <li key={missing.title}>
-                                {missing.url ? (
-                                    <a href={missing.url} target='_blank' rel='noreferrer' className='qy:underline'>
-                                        {missing.title}
-                                    </a>
-                                ) : (
-                                    missing.title
-                                )}
-                                , needed by {missing.needed_by.join(', ')}
-                            </li>
-                        ))}
-                    </ul>
-                </Alert>
-            )}
+            <Missing title={t('plan.missing')} help={t('plan.missing_help')} list={plan.missing.filter((missing) => !missing.blocked)} />
+            <Missing title={t('plan.blocked')} help={t('plan.blocked_help')} list={plan.missing.filter((missing) => missing.blocked)} />
             {/* What was asked for comes first; what it needs is done first, and so comes first in the plan. */}
             <ul className='qy:grid qy:max-h-80 qy:gap-3 qy:overflow-y-auto'>
                 {[...plan.changes].reverse().map((change) => (
@@ -109,9 +94,9 @@ function PlanDetails({ plan }: { plan: Plan }) {
                         <ProjectIcon src={null} />
                         <div className='qy:min-w-0 qy:flex-1'>
                             <p className='qy:truncate qy:font-medium'>{file.title}</p>
-                            <p className='qy:truncate qy:text-muted-foreground'>{neededBy(file.needed_by)}</p>
+                            <p className='qy:truncate qy:text-muted-foreground'>{neededBy(t, file.needed_by)}</p>
                         </div>
-                        <Badge>Turned on</Badge>
+                        <Badge>{t('plan.turned_on')}</Badge>
                     </li>
                 ))}
             </ul>
@@ -119,8 +104,34 @@ function PlanDetails({ plan }: { plan: Plan }) {
     );
 }
 
+function Missing({ title, help, list }: { title: string; help: string; list: Plan['missing'] }) {
+    const t = useText();
+    return list.length === 0 ? null : (
+        <Alert type='warning' title={title}>
+            <p>{help}</p>
+            <ul className='qy:mt-2 qy:list-disc qy:pl-5'>
+                {list.map((missing) => {
+                    const text = t('plan.missing_item', { title: missing.title, titles: missing.needed_by.join(', ') });
+                    return (
+                        <li key={missing.title}>
+                            {missing.url ? (
+                                <a href={missing.url} target='_blank' rel='noreferrer' className='qy:underline'>
+                                    {text}
+                                </a>
+                            ) : (
+                                text
+                            )}
+                        </li>
+                    );
+                })}
+            </ul>
+        </Alert>
+    );
+}
+
 function PlannedRow({ change }: { change: PlannedChange }) {
-    const detail = [change.replaces ? null : change.version, bytesToString(change.size), neededBy(change.needed_by)].filter(Boolean).join(' · ');
+    const t = useText();
+    const detail = [change.replaces ? null : change.version, bytesToString(change.size), neededBy(t, change.needed_by)].filter(Boolean).join(' · ');
     return (
         <li className='qy:flex qy:items-center qy:gap-3'>
             <ProjectIcon src={change.project.icon} />
@@ -133,12 +144,13 @@ function PlannedRow({ change }: { change: PlannedChange }) {
                 )}
                 <p className='qy:truncate qy:text-muted-foreground'>{detail}</p>
             </div>
-            {change.channel !== 'release' && <Badge tone='warning'>{change.channel}</Badge>}
+            {change.channel !== 'release' && <Badge tone='warning'>{t(`channels.${change.channel}`)}</Badge>}
         </li>
     );
 }
 
 function VersionList({ uuid, project, selected, onSelect }: { uuid: string; project: string; selected: string | undefined; onSelect: (id: string) => void }) {
+    const t = useText();
     const { data, error } = useQuery(versionsQuery(uuid, project));
     if (error) {
         return (
@@ -151,13 +163,13 @@ function VersionList({ uuid, project, selected, onSelect }: { uuid: string; proj
 
     return (
         <fieldset className='qy:grid qy:max-h-52 qy:gap-1 qy:overflow-y-auto qy:rounded qy:border qy:border-border qy:p-2'>
-            <legend className='qy:sr-only'>Version</legend>
+            <legend className='qy:sr-only'>{t('version')}</legend>
             {data.map((version) => (
                 <label key={version.id} className='qy:flex qy:cursor-pointer qy:items-center qy:gap-2 qy:rounded qy:px-2 qy:py-1 qy:hover:bg-muted'>
                     <input type='radio' name='version' checked={version.id === selected} onChange={() => onSelect(version.id)} />
                     <span className='qy:min-w-0 qy:flex-1 qy:truncate'>{version.version}</span>
-                    {version.channel !== 'release' && <Badge tone='warning'>{version.channel}</Badge>}
-                    <span className='qy:shrink-0 qy:text-muted-foreground'>{formatDate(version.published, 'MMM D, YYYY')}</span>
+                    {version.channel !== 'release' && <Badge tone='warning'>{t(`channels.${version.channel}`)}</Badge>}
+                    <PublishedOn date={version.published} />
                 </label>
             ))}
         </fieldset>

@@ -4,17 +4,20 @@ declare(strict_types=1);
 
 namespace Quarry\Http\Controllers;
 
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Pterodactyl\Contracts\Files\DeletesFiles;
 use Pterodactyl\Contracts\Files\RenamesFiles;
 use Pterodactyl\Models\Server;
 use Quarry\Content\ChangeLock;
+use Quarry\Content\ConfigFinder;
 use Quarry\Content\Inventory;
 use Quarry\Models\ContentFile;
 use Quarry\Models\ServerRecord;
 use Quarry\Platform\PlatformDetector;
 use Quarry\Platform\Software;
+use Quarry\Text;
 
 /** Changes to one installed file. Paths are only ever compared with those of listed files. */
 final readonly class FileController
@@ -41,7 +44,7 @@ final readonly class FileController
 
             $target = $file->name().($input['enabled'] ? '' : ContentFile::DISABLED_SUFFIX);
             $path = $software->folder().'/'.$target;
-            abort_if($this->exists($server, $path), 409, "There is already another file named {$target}.");
+            abort_if($this->exists($server, $path), 409, Text::get('errors.name_taken', ['name' => $target]));
 
             $this->renames->rename($server, '/'.$software->folder(), [['from' => basename($file->path), 'to' => $target]]);
 
@@ -63,6 +66,16 @@ final readonly class FileController
         });
     }
 
+    /** Where the settings of a mod or plugin are, for a link to them. */
+    public function config(Request $request, Server $server, ConfigFinder $finder): JsonResponse
+    {
+        abort_unless($request->user()->can('ext.quarry.view', $server) && $request->user()->can('file.read', $server), 403);
+        $input = $request->validate(['path' => ['required', 'string']]);
+        $software = $this->detector->supported($server)->software;
+
+        return new JsonResponse($finder->find($server, $software, $this->find($server, $software, $input['path'])));
+    }
+
     /** The browser sends files straight to the node, so it has to say when it did. */
     public function uploaded(Request $request, Server $server): Response
     {
@@ -74,7 +87,7 @@ final readonly class FileController
 
     private function find(Server $server, Software $software, string $path): ContentFile
     {
-        return $this->inventory->sync($server, $software)->firstWhere('path', $path) ?? abort(404, 'This file is no longer there.');
+        return $this->inventory->sync($server, $software)->firstWhere('path', $path) ?? abort(404, Text::get('errors.file_gone'));
     }
 
     private function exists(Server $server, string $path): bool
@@ -90,7 +103,7 @@ final readonly class FileController
     private function confirm(Server $server, Software $software, callable $worked): Response
     {
         $this->inventory->sync($server, $software);
-        abort_unless($worked(), 502, 'The machine running this server did not make the change.');
+        abort_unless($worked(), 502, Text::get('errors.not_changed'));
         ServerRecord::markChanged($server);
 
         return response()->noContent();

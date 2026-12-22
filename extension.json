@@ -2,7 +2,7 @@
     "$schema": "./node_modules/@pterodactyl/sdk/manifest.schema.json",
     "id": "quarry",
     "name": "Quarry",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "icon": "blocks",
     "requires": {
         "panel": "^2.0.0",
@@ -17,11 +17,11 @@
         "prefix": "qy",
         "screens": [
             {
-                "id": "content",
+                "id": "minecraft",
                 "area": "server",
-                "path": "content",
-                "nav": { "label": "Mods & Plugins", "icon": "blocks" },
-                "permission": ["ext.quarry.view"],
+                "path": "minecraft",
+                "nav": { "label": "Minecraft", "icon": "blocks" },
+                "permission": ["ext.quarry.view", "ext.quarry.settings"],
                 "when": { "runtime": true }
             }
         ]

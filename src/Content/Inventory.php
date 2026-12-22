@@ -7,14 +7,17 @@ namespace Quarry\Content;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Str;
 use Pterodactyl\Models\Server;
+use Quarry\Jobs\ScanContent;
 use Quarry\Models\ContentFile;
 use Quarry\Platform\Software;
+use Quarry\Sources\CurseForgeSource;
+use Quarry\Text;
 use Quarry\Wings\ServerFolder;
 
 /** Keeps the stored list of jars in step with the folder on the server, which is always right. */
 final readonly class Inventory
 {
-    public function __construct(private ServerFolder $folder) {}
+    public function __construct(private ServerFolder $folder, private CurseForgeSource $curseforge) {}
 
     /** @return Collection<int, ContentFile> */
     public function sync(Server $server, Software $software): Collection
@@ -50,10 +53,26 @@ final readonly class Inventory
         }
 
         ContentFile::query()->whereKey($gone->modelKeys())->delete();
+        if ($this->curseforge->isEnabled()) {
+            // From before there was a key.
+            ContentFile::query()->where('server_uuid', $server->uuid)->where('status', ContentFile::UNKNOWN)->whereNull('source')->update(['status' => ContentFile::UNLISTED]);
+        }
 
         return ContentFile::query()->where('server_uuid', $server->uuid)->get()
             ->sortBy(fn (ContentFile $file): string => Str::lower($file->title ?? $file->name()), SORT_NATURAL)
             ->values();
+    }
+
+    /** @return Collection<int, ContentFile> once Modrinth was asked about each of them. CurseForge may be away for longer. */
+    public function identified(Server $server, Software $software): Collection
+    {
+        $files = $this->sync($server, $software);
+        if ($files->contains(fn (ContentFile $file): bool => $file->isWaiting() && $file->status !== ContentFile::UNLISTED)) {
+            ScanContent::dispatch($server->uuid);
+            abort(409, Text::get('errors.identifying'));
+        }
+
+        return $files;
     }
 
     public function forget(string $serverUuid): void

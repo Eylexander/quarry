@@ -1,0 +1,76 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Set up
+        run: sh dev/setup.sh
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Check and pack
+        run: sh dev/pack.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: quarry
+          path: build/*.pteroext
+          if-no-files-found: error
+
+  php:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Fetch the panel
+        run: sh dev/setup.sh --php
+      - name: Start the test containers
+        run: docker compose -f dev/compose.yml up -d db tests
+      - name: Install the panel's packages
+        run: docker compose -f dev/compose.yml exec -T tests composer install --no-interaction --no-progress
+      - name: Test
+        run: docker compose -f dev/compose.yml exec -T tests sh /quarry/dev/test.sh
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [package, php]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: quarry
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          file="quarry-${TAG#v}.pteroext"
+          [ -f "$file" ] || { echo "The version in extension.json is not ${TAG#v}." >&2; ls; exit 1; }
+          sha256sum "$file" > "$file.sha256"
+          gh release create "$TAG" "$file" "$file.sha256" --verify-tag --generate-notes --title "Quarry ${TAG#v}"

@@ -1,6 +1,8 @@
 import { http } from '@pterodactyl/sdk';
 import { keepPreviousData, queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
 
+export type Source = 'modrinth' | 'curseforge';
+
 export interface Platform {
     supported: boolean;
     software: string | null;
@@ -39,22 +41,36 @@ export interface Change {
     /** What is being installed, or what failed. */
     current: string | null;
     percent: number;
+    /** What is being done, for a modpack. */
+    stage: string | null;
+    /** It removes a modpack instead of installing something. */
+    removes: boolean;
     error: string | null;
 }
 
 export interface Content {
     platform: Platform;
     items: ContentItem[];
-    scan: { remaining: number; error: 'node' | 'source' | null };
+    /** Where to look for more. */
+    sources: Source[];
+    scan: { remaining: number; error: 'node' | 'source' | 'curseforge' | null };
     change: Change | null;
     /** The server still runs with what was installed before the last change. */
     restart: boolean;
+    pack: { version_id: string; version: string; project: Project } | null;
+}
+
+export interface ConfigPlace {
+    path: string;
+    directory: boolean;
 }
 
 export interface Update {
     path: string;
     version_id: string;
     version: string;
+    /** Where to download it by hand, if its author allows nothing else. */
+    url?: string;
 }
 
 export interface PlannedChange {
@@ -72,7 +88,8 @@ export interface PlannedChange {
 export interface Plan {
     changes: PlannedChange[];
     enable: { path: string; title: string; needed_by: string[] }[];
-    missing: { title: string; url: string | null; needed_by: string[] }[];
+    /** Those that are blocked exist, but have to be downloaded by hand. */
+    missing: { title: string; url: string | null; blocked: boolean; needed_by: string[] }[];
     conflicts: { title: string; with: string }[];
 }
 
@@ -91,6 +108,8 @@ export interface SearchResult extends Project {
     description: string;
     author: string;
     downloads: number;
+    /** Its author does not let Quarry download it. */
+    blocked?: boolean;
 }
 
 export interface SearchPage {
@@ -101,6 +120,112 @@ export interface SearchPage {
 }
 
 export type Sort = 'relevance' | 'downloads' | 'updated' | 'newest';
+
+export interface SearchParams {
+    query: string;
+    sort: Sort;
+    page: number;
+    source?: Source;
+    /** Modpacks only: also those for other versions of Minecraft. */
+    all?: 1;
+}
+
+export interface PackVersion extends PublishedVersion {
+    minecraft: string[];
+    /** Whether it is for the version this server runs. */
+    fits: boolean;
+}
+
+export interface PackMismatch {
+    minecraft: string;
+    loader: string;
+    loader_version: string;
+    supported: boolean;
+    variables: { name: string; value: string }[];
+}
+
+export interface PackChoice {
+    path: string;
+    title: string;
+    reason: 'client' | 'optional';
+    size: number;
+    chosen: boolean;
+}
+
+export interface PackChanges {
+    mismatch: null;
+    added: string[];
+    replaced: string[];
+    removed: string[];
+    overwritten: string[];
+    kept: string[];
+    /** Installed mods that are not in the pack. Those that are not kept are turned off. */
+    others: { path: string; title: string; kept: boolean }[];
+    config_files: number;
+    choices: PackChoice[];
+    download_size: number;
+    old_loader: { installed: string; wanted: string } | null;
+    stopped: boolean;
+    /** Whether there is room for one. */
+    backup: boolean;
+    fingerprint: string;
+}
+
+/** What removing the installed modpack changes. */
+export interface PackRemoval {
+    project: Project;
+    version: string;
+    removed: string[];
+    kept: string[];
+    /** Mods of the pack that others need, and that therefore stay. */
+    needed: string[];
+    stopped: boolean;
+    backup: boolean;
+    fingerprint: string;
+}
+
+export type PackPlan = PackChanges | { mismatch: PackMismatch };
+
+export interface Setting {
+    key: string;
+    type: 'switch' | 'number' | 'select' | 'text' | 'motd' | 'secret';
+    label: string;
+    help: string | null;
+    value: string;
+    /** The panel sets it at every start, so editing it would do nothing. */
+    managed: boolean;
+    options: { value: string; label: string }[];
+    min: number | null;
+    max: number | null;
+}
+
+export type SettingsGroup = 'general' | 'world' | 'players' | 'advanced';
+
+export interface Settings {
+    /** The game makes the file when it first starts. */
+    exists: boolean;
+    groups: { id: SettingsGroup; fields: Setting[] }[];
+    restart: boolean;
+}
+
+export interface SettingChange {
+    key: string;
+    from: string;
+    to: string;
+}
+
+export interface Conflict {
+    key: string;
+    value: string;
+}
+
+export type ListId = 'whitelist' | 'operators' | 'bans' | 'ip-bans';
+
+export interface Players {
+    whitelist_on: boolean;
+    /** Null for a file that is damaged. */
+    lists: Record<ListId, { name: string; reason: string | null }[] | null>;
+}
 
 const SCAN_POLL_MS = 2000;
 const CHANGE_POLL_MS = 1000;
@@ -132,12 +257,37 @@ export const updatesQuery = (uuid: string, installed: string) =>
         staleTime: 15 * 60_000,
     });
 
-export const searchQuery = (uuid: string, params: { query: string; sort: Sort; page: number }) =>
+export const searchQuery = (uuid: string, params: SearchParams) =>
     queryOptions({
-        queryKey: ['quarry', uuid, 'browse', params],
+        queryKey: ['quarry', uuid, 'browse', params] as [string, string, string, SearchParams],
         queryFn: async () => (await http.get<SearchPage>(`${base(uuid)}/browse`, { params })).data,
         placeholderData: keepPreviousData,
         staleTime: 60_000,
+    });
+
+export const packSearchQuery = (uuid: string, params: SearchParams) =>
+    queryOptions({
+        ...searchQuery(uuid, params),
+        queryKey: ['quarry', uuid, 'packs', params],
+        queryFn: async () => (await http.get<SearchPage>(`${base(uuid)}/packs`, { params })).data,
+    });
+
+export const packVersionsQuery = (uuid: string, project: string) =>
+    queryOptions({
+        queryKey: ['quarry', uuid, 'pack-versions', project],
+        queryFn: async () => (await http.get<PackVersion[]>(`${base(uuid)}/packs/${project}/versions`)).data,
+        staleTime: 60_000,
+    });
+
+export const packPlanQuery = (uuid: string, request: { version: string; choices: string[] | null; keep: string[] | null }) =>
+    queryOptions({
+        queryKey: ['quarry', uuid, 'pack-plan', request.version, request.choices, request.keep],
+        queryFn: async () => (await http.post<PackPlan>(`${base(uuid)}/packs/plan`, request)).data,
+        // While a choice is worked in, the rest stays in view. Another version starts afresh.
+        placeholderData: (previous: PackPlan | undefined, query) => (query?.queryKey[3] === request.version ? previous : undefined),
+        gcTime: 0,
+        staleTime: Infinity,
+        retry: false,
     });
 
 export const versionsQuery = (uuid: string, project: string) =>
@@ -157,6 +307,33 @@ export const planQuery = (uuid: string, request: PlanRequest) =>
         retry: false,
     });
 
+export const packRemovalQuery = (uuid: string) =>
+    queryOptions({
+        queryKey: ['quarry', uuid, 'pack-removal'],
+        queryFn: async () => (await http.post<PackRemoval>(`${base(uuid)}/packs/removal/plan`)).data,
+        gcTime: 0,
+        staleTime: Infinity,
+        retry: false,
+    });
+
+export interface Texts {
+    [key: string]: string | Texts;
+}
+
+/** In the user's language, which the server works out. */
+export const textsQuery = queryOptions({
+    queryKey: ['quarry', 'texts'],
+    queryFn: async () => (await http.get<{ locale: string; texts: Texts }>('/api/client/extensions/quarry/texts')).data,
+    gcTime: Infinity,
+    staleTime: Infinity,
+});
+
+/** Where the settings of an installed file are, if it has any. */
+export const useFindConfig = (uuid: string) =>
+    useMutation({
+        mutationFn: async (path: string) => (await http.get<ConfigPlace[]>(`${base(uuid)}/content/config`, { params: { path } })).data,
+    });
+
 function useContentMutation<T>(uuid: string, mutationFn: (input: T) => Promise<unknown>) {
     const client = useQueryClient();
     return useMutation({
@@ -173,6 +350,14 @@ export const useApplyPlan = (uuid: string) =>
         }),
     );
 
+export const useApplyPack = (uuid: string) =>
+    useContentMutation(uuid, (input: { version: string; choices: string[] | null; keep: string[] | null; fingerprint: string; without_backup: boolean }) => http.post(`${base(uuid)}/packs/apply`, input));
+
+export const useRemovePack = (uuid: string) =>
+    useContentMutation(uuid, (input: { fingerprint: string; without_backup: boolean }) => http.post(`${base(uuid)}/packs/removal`, input));
+
+export const useRetryChange = (uuid: string) => useContentMutation(uuid, () => http.post(`${base(uuid)}/content/change/retry`));
+
 export const useDismissChange = (uuid: string) => useContentMutation(uuid, () => http.delete(`${base(uuid)}/content/change`));
 
 export const useToggle = (uuid: string) =>
@@ -184,7 +369,7 @@ export const useRemove = (uuid: string) =>
 export const useRetryScan = (uuid: string) => useContentMutation(uuid, () => http.post(`${base(uuid)}/content/scan`));
 
 /** Files go from the browser straight to the node, as in the panel's own file manager. */
-export const useUpload = (uuid: string, folder: string) =>
+export const useUpload = (uuid: string, folder: string, refused: string) =>
     useContentMutation(uuid, async (file: File) => {
         const { data } = await http.get<{ attributes: { url: string } }>(`/api/client/servers/${uuid}/files/upload`);
         const url = new URL(data.attributes.url);
@@ -194,7 +379,7 @@ export const useUpload = (uuid: string, folder: string) =>
         const response = await fetch(url.toString(), { method: 'POST', body });
         if (!response.ok) {
             const answer = (await response.json().catch(() => null)) as { error?: string } | null;
-            throw new Error(answer?.error ?? 'The machine running this server refused the file.');
+            throw new Error(answer?.error ?? refused);
         }
         await http.post(`${base(uuid)}/content/uploaded`);
     });
@@ -204,5 +389,43 @@ export function useSetMinecraft(uuid: string) {
     return useMutation({
         mutationFn: (minecraft: string) => http.put(`${base(uuid)}/platform`, { minecraft }),
         onSuccess: () => client.invalidateQueries({ queryKey: ['quarry', uuid] }),
+    });
+}
+
+export const settingsQuery = (uuid: string) =>
+    queryOptions({
+        queryKey: ['quarry', uuid, 'settings'],
+        queryFn: async () => (await http.get<Settings>(`${base(uuid)}/settings`)).data,
+    });
+
+export const playersQuery = (uuid: string) =>
+    queryOptions({
+        queryKey: ['quarry', uuid, 'players'],
+        queryFn: async () => (await http.get<Players>(`${base(uuid)}/players`)).data,
+    });
+
+export function useSaveSettings(uuid: string) {
+    const client = useQueryClient();
+    return useMutation({
+        mutationFn: async (changes: SettingChange[]) => (await http.put<Settings>(`${base(uuid)}/settings`, { changes })).data,
+        onSuccess: (settings) => {
+            client.setQueryData(settingsQuery(uuid).queryKey, settings);
+            // It says whether the whitelist is on.
+            void client.invalidateQueries({ queryKey: playersQuery(uuid).queryKey });
+        },
+    });
+}
+
+/** The settings that were changed elsewhere, if that is why saving failed. */
+export const conflictsOf = (error: unknown) =>
+    (error as { response?: { data?: { conflicts?: Conflict[] } } } | null)?.response?.data?.conflicts ?? null;
+
+export function useChangePlayers(uuid: string, list: ListId) {
+    const client = useQueryClient();
+    const url = `${base(uuid)}/players/${list}`;
+    return useMutation({
+        mutationFn: async (change: { add: { name: string; reason?: string } } | { remove: string }) =>
+            ('add' in change ? await http.post<Players>(url, change.add) : await http.delete<Players>(url, { data: { name: change.remove } })).data,
+        onSuccess: (players) => client.setQueryData(playersQuery(uuid).queryKey, players),
     });
 }

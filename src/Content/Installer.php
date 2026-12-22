@@ -13,9 +13,12 @@ use Pterodactyl\Models\Server;
 use Quarry\Models\Change;
 use Quarry\Models\ContentFile;
 use Quarry\Models\ServerRecord;
+use Quarry\Modpacks\PackInstaller;
 use Quarry\Platform\Software;
+use Quarry\Sources\Catalog;
 use Quarry\Sources\ModrinthSource;
 use Quarry\Sources\Version;
+use Quarry\Text;
 use Quarry\Wings\ServerFiles;
 use Quarry\Wings\ServerFolder;
 use Throwable;
@@ -41,6 +44,7 @@ final readonly class Installer
         private PullsFiles $pulls,
         private RenamesFiles $renames,
         private DeletesFiles $deletes,
+        private PackInstaller $packs,
     ) {}
 
     /**
@@ -66,10 +70,10 @@ final readonly class Installer
                     return false;
                 }
 
-                $this->fail($change, 'The machine running this server refused to change its files.', $software->folder());
+                $this->fail($change, Text::get('errors.node_refused'), $software->folder());
             } catch (Throwable $exception) {
                 report($exception);
-                $this->fail($change, 'Something unexpected went wrong. The panel log says more.', $software->folder());
+                $this->fail($change, Text::get('errors.unexpected'), $software->folder());
             }
         }
 
@@ -85,9 +89,17 @@ final readonly class Installer
             return;
         }
 
+        if (isset($step['pack'])) {
+            if ($this->packs->advance($server, $change)) {
+                $this->finish($server, $change);
+            }
+
+            return;
+        }
+
         $version = Version::fromModrinth($step['version']);
         match ($change->phase) {
-            'start' => $this->start($server, $folder, $change, $version),
+            'start' => $this->start($server, $folder, $change, $version, $step['twin'] ?? null),
             'download' => $this->download($server, $folder, $change, $version),
             'backup' => $this->backup($server, $folder, $change),
             'swap' => $this->swap($server, $folder, $change, $version),
@@ -101,40 +113,41 @@ final readonly class Installer
         $target = basename($name, ContentFile::DISABLED_SUFFIX);
         $files = $this->folder->files($server, $folder);
         if (isset($files[$name])) {
-            throw_if(isset($files[$target]), StepFailed::class, "There is already another file named {$target}.");
+            throw_if(isset($files[$target]), StepFailed::class, Text::get('errors.name_taken', ['name' => $target]));
             $this->renames->rename($server, '/'.$folder, [['from' => $name, 'to' => $target]]);
             $files = $this->folder->files($server, $folder);
         }
 
-        throw_unless(isset($files[$target]), StepFailed::class, "{$target} is no longer there.");
+        throw_unless(isset($files[$target]), StepFailed::class, Text::get('errors.named_gone', ['name' => $target]));
         $this->finish($server, $change);
     }
 
-    private function start(Server $server, string $folder, Change $change, Version $version): void
+    /** @param string|null $twin the same mod from the other source, which this takes the place of */
+    private function start(Server $server, string $folder, Change $change, Version $version, ?string $twin): void
     {
-        $file = $version->file ?? throw new StepFailed('This version has no file that can be installed.');
+        $file = $version->file ?? throw new StepFailed(Text::get('errors.no_file'));
         $files = $this->folder->files($server, $folder);
-        $replaces = ContentFile::query()->where('server_uuid', $server->uuid)->where('project_id', $version->projectId)->get()
+        $replaces = ContentFile::query()->where('server_uuid', $server->uuid)->whereIn('project_id', array_filter([$version->projectId, $twin]))->get()
             ->filter(fn (ContentFile $old): bool => isset($files[basename($old->path)]));
         $names = $replaces->map(fn (ContentFile $old): string => basename($old->path))->values()->all();
         $off = $replaces->isNotEmpty() && $replaces->every(fn (ContentFile $old): bool => ! $old->isEnabled());
 
         foreach ([$file['name'], $file['name'].ContentFile::DISABLED_SUFFIX] as $name) {
-            throw_if(isset($files[$name]) && ! in_array($name, $names, true), StepFailed::class, "There is already another file named {$name}. Remove or rename it first.");
+            throw_if(isset($files[$name]) && ! in_array($name, $names, true), StepFailed::class, Text::get('errors.name_taken_first', ['name' => $name]));
         }
 
         // Left behind by a change that was stopped for good.
         $this->delete($server, $folder, array_filter(array_map(strval(...), array_keys($files)), fn (string $name): bool => preg_match('/^\.quarry-.*\.part$/D', $name) === 1
             || in_array($name, array_map(fn (string $old): string => $old.self::OLD, $names), true)));
 
-        $part = '.quarry-'.substr($file['sha512'], 0, 16).'.part';
+        $part = '.quarry-'.substr($file['hash'], 0, 16).'.part';
         try {
             $this->pulls->pull($server, $file['url'], '/'.$folder, ['filename' => $part, 'use_header' => false, 'foreground' => false]);
         } catch (DaemonConnectionException $exception) {
             // The node may not download from the internet, or is busy doing so.
             throw_unless($exception->getStatusCode() === 400, $exception);
             try {
-                $this->files->copyFrom($file['url'], ModrinthSource::USER_AGENT, $server, $folder.'/'.$part, $file['size'], $file['sha512']);
+                $this->files->copyFrom($file['url'], ModrinthSource::USER_AGENT, $server, $folder.'/'.$part, $file['size'], $file['hash'], $file['algorithm']);
             } catch (StepFailed $failure) {
                 $this->delete($server, $folder, [$part]);
 
@@ -164,7 +177,7 @@ final readonly class Installer
         if ($size > $version->file['size'] || ($size <= $state['seen'] && now()->getTimestamp() - $state['since'] > self::STALL_SECONDS)) {
             $this->delete($server, $folder, [$state['part']]);
 
-            throw new StepFailed("{$version->file['name']} could not be downloaded completely.");
+            throw new StepFailed(Text::get('errors.incomplete', ['name' => $version->file['name']]));
         }
 
         if ($size > $state['seen']) {
@@ -193,7 +206,7 @@ final readonly class Installer
         throw_unless(
             ($files[$name]['size'] ?? null) === $version->file['size'] && array_intersect_key($files, array_flip(array_diff($replaces, [$name]))) === [],
             StepFailed::class,
-            "{$version->file['name']} could not be put in place.",
+            Text::get('errors.not_placed', ['name' => $version->file['name']]),
         );
         $change->update(['phase' => 'clean']);
     }
@@ -210,10 +223,10 @@ final readonly class Installer
             ->delete();
         ContentFile::query()->updateOrCreate(['server_uuid' => $server->uuid, 'path_hash' => sha1($path)], [
             'path' => $path,
-            ...$this->folder->files($server, $folder)[$name] ?? throw new StepFailed("{$name} is no longer there."),
+            ...$this->folder->files($server, $folder)[$name] ?? throw new StepFailed(Text::get('errors.named_gone', ['name' => $name])),
             'status' => ContentFile::KNOWN,
-            'sha512' => $version->file['sha512'],
-            'source' => ModrinthSource::ID,
+            'sha512' => $version->file['algorithm'] === 'sha512' ? $version->file['hash'] : null,
+            'source' => Catalog::sourceOf($version->projectId),
             'project_id' => $version->projectId,
             'version_id' => $version->id,
             'version' => $version->number,
@@ -238,9 +251,15 @@ final readonly class Installer
 
     private function fail(Change $change, string $message, string $folder): void
     {
+        if (isset($change->steps[$change->position]['pack'])) {
+            $change->update($this->packs->failure($change, $message));
+
+            return;
+        }
+
         if ($change->phase === 'restore') {
             $kept = array_map(fn (string $old): string => $folder.'/'.$old.self::OLD, $change->state['replaces']);
-            $message = $change->error.($kept === [] ? '' : ' The old file could not be put back either. It is still there as '.implode(', ', $kept).'.');
+            $message = $kept === [] ? (string) $change->error : Text::get('errors.not_restored', ['error' => (string) $change->error, 'names' => implode(', ', $kept)]);
         }
 
         // From here on the jars may have moved, so they have to be put back first.

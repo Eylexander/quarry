@@ -1,5 +1,6 @@
 {
     "description": "Manage Minecraft mods, plugins, modpacks and server settings from the panel.",
+    "license": "MIT",
     "autoload": {
         "psr-4": {
             "Quarry\\": "src/"

@@ -53,6 +53,12 @@ final class LogReader
         return new Detection($software, $version);
     }
 
+    /** The version of Fabric Loader or Quilt Loader. */
+    public static function loader(string $log): ?string
+    {
+        return self::match('Loading Minecraft \S+ with (?:Fabric|Quilt) Loader (?<loader>\d[\w.\-+]*)', $log, $found) ? $found['loader'] : null;
+    }
+
     /** @param array<string, string> $found */
     private static function match(string $message, string $log, ?array &$found): bool
     {

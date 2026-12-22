@@ -116,7 +116,7 @@ test('Modrinth is told who is asking but nothing about the panel or its users', 
     $this->actingAs($this->user)->getJson("{$this->url}/content");
 
     $request = $this->world->modrinthRequests[0];
-    expect($request->header('User-Agent'))->toBe(['quarry-pterodactyl/0.1.0'])
+    expect($request->header('User-Agent'))->toBe(['quarry-pterodactyl/1.0.0'])
         ->and($request->hasHeader('Authorization'))->toBeFalse()
         ->and($request->body())->not->toContain($this->server->uuid);
 });

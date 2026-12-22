@@ -9,6 +9,7 @@ use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Pterodactyl\Models\Server;
 use Quarry\Models\Change;
+use Quarry\Text;
 
 /** Lets one request or job at a time change the content of a server. */
 final class ChangeLock
@@ -30,12 +31,12 @@ final class ChangeLock
     {
         try {
             return $this->lock($server->uuid)->block(self::WAIT_SECONDS, function () use ($server, $do): mixed {
-                abort_if(Change::query()->find($server->uuid)?->isRunning() === true, 409, 'Another change to this server is still running.');
+                abort_if(Change::query()->find($server->uuid)?->isRunning() === true, 409, Text::get('errors.busy'));
 
                 return $do();
             });
         } catch (LockTimeoutException) {
-            abort(409, 'Another change to this server is still running.');
+            abort(409, Text::get('errors.busy'));
         }
     }
 

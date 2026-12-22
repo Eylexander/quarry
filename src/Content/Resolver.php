@@ -8,8 +8,9 @@ use Illuminate\Support\Collection;
 use Quarry\Models\ContentFile;
 use Quarry\Platform\Platform;
 use Quarry\Platform\Software;
-use Quarry\Sources\ModrinthSource;
+use Quarry\Sources\Catalog;
 use Quarry\Sources\Version;
+use Quarry\Text;
 
 /** Works out everything that has to change so that the requested versions can run. Used once per plan. */
 final class Resolver
@@ -29,8 +30,14 @@ final class Resolver
     /** @var array<string, ContentFile> installed but turned off, by project */
     private array $enable = [];
 
-    /** @var array<string, array{project: string|null, title: string}> */
+    /** @var array<string, array{project: string|null, title: string, url: string|null}> */
     private array $missing = [];
+
+    /** @var array<string, array{id: string, title: string, icon: string|null, url: string}> by id */
+    private array $projects = [];
+
+    /** Whether mods from both sources come together, which may be the same ones. */
+    private bool $isMixed = false;
 
     /** @var array<string, array<string, true>> what is needed => the projects that need it */
     private array $neededBy = [];
@@ -39,7 +46,7 @@ final class Resolver
 
     /** @param Collection<int, ContentFile> $files what is installed */
     public function __construct(
-        private readonly ModrinthSource $source,
+        private readonly Catalog $catalog,
         private readonly Platform $platform,
         private readonly Collection $files,
     ) {}
@@ -50,8 +57,11 @@ final class Resolver
      */
     public function plan(array $requested): array
     {
+        $ids = array_map(fn (Version $version): string => $version->projectId, $requested);
+        $this->isMixed = count(array_unique(array_map(Catalog::sourceOf(...), [...$ids, ...$this->files->pluck('project_id')->filter()]))) > 1;
+        $this->learn($this->isMixed ? $ids : []);
         foreach ($requested as $version) {
-            if ($this->installed($version->projectId)?->version_id !== $version->id) {
+            if ($this->installed($version->projectId, $version)?->version_id !== $version->id) {
                 $this->chosen[$version->projectId] = $version;
             }
         }
@@ -73,10 +83,17 @@ final class Resolver
      */
     private function follow(array $versions): array
     {
-        $exact = $this->source->versions(array_values(array_filter(array_merge(...array_map(
+        $exact = $this->catalog->versions(array_values(array_filter(array_merge(...array_map(
             fn (Version $version): array => array_column($version->dependenciesOf('required'), 'version_id'),
             $versions,
         )))));
+
+        if ($this->isMixed) {
+            $this->learn([
+                ...array_merge(...array_map(fn (Version $version): array => array_filter(array_column($version->dependenciesOf('required'), 'project_id')), $versions)),
+                ...array_values(array_map(fn (Version $version): string => $version->projectId, $exact)),
+            ]);
+        }
 
         $added = [];
         foreach ($versions as $version) {
@@ -87,6 +104,7 @@ final class Resolver
                     continue;
                 }
 
+                $project = $this->sameChosen($project);
                 $key = $project ?? 'file:'.$dependency['file_name'];
                 $this->neededBy[$key][$version->projectId] = true;
                 if (isset($this->chosen[$key]) || isset($this->enable[$key]) || isset($this->missing[$key])) {
@@ -94,7 +112,7 @@ final class Resolver
                 }
 
                 if ($project === null) {
-                    $this->missing[$key] = ['project' => null, 'title' => $dependency['file_name'] ?? 'an unnamed file'];
+                    $this->missing[$key] = ['project' => null, 'title' => $dependency['file_name'] ?? 'an unnamed file', 'url' => null];
 
                     continue;
                 }
@@ -114,6 +132,13 @@ final class Resolver
     private function satisfy(string $project, ?Version $asked): ?Version
     {
         $installed = $this->installed($project);
+        $found = null;
+        if (! $installed instanceof ContentFile) {
+            $found = $asked ?? $this->best($project);
+            // Its file may tell what its title does not.
+            $installed = $found instanceof Version ? $this->installed($project, $found) : null;
+        }
+
         if ($installed instanceof ContentFile) {
             if (! $installed->isEnabled()) {
                 $this->enable[$project] = $installed;
@@ -127,9 +152,10 @@ final class Resolver
             return $asked instanceof Version && $current instanceof Version && $asked->publishedAt() > $current->publishedAt() ? $asked : null;
         }
 
-        $found = $asked ?? $this->best($project);
-        if (! $found instanceof Version) {
-            $this->missing[$project] = ['project' => $project, 'title' => $project];
+        if ($found?->file === null) {
+            $this->missing[$project] = ['project' => $project, 'title' => $project, 'url' => $found?->manualDownload()];
+
+            return null;
         }
 
         return $found;
@@ -137,9 +163,9 @@ final class Resolver
 
     private function best(string $project): ?Version
     {
-        abort_if(++$this->lookups > self::MAX_LOOKUPS, 422, 'This needs too many other files to be installed at once.');
+        abort_if(++$this->lookups > self::MAX_LOOKUPS, 422, Text::get('errors.too_many'));
 
-        return self::pick($this->source->versionsOf($project, $this->platform) ?? [], $this->platform);
+        return self::pick($this->catalog->versionsOf($project, $this->platform) ?? [], $this->platform);
     }
 
     /** @param list<Version> $versions */
@@ -148,12 +174,36 @@ final class Resolver
         return Version::newest(Version::mostStable($versions), $platform->software->loaders());
     }
 
-    /** The file of a project, one that is turned on if there are several. */
-    private function installed(string $project): ?ContentFile
+    /** The file of a project, one that is turned on if there are several, or of the same mod from the other source. */
+    private function installed(string $project, ?Version $version = null): ?ContentFile
     {
         $files = $this->files->where('project_id', $project);
 
-        return $files->first(fn (ContentFile $file): bool => $file->isEnabled()) ?? $files->first();
+        return $files->first(fn (ContentFile $file): bool => $file->isEnabled()) ?? $files->first()
+            ?? ($this->isMixed ? SameMod::find($this->files, $project, $this->projects[$project]['title'] ?? null, ($version ?? $this->chosen[$project] ?? null)?->file['name']) : null);
+    }
+
+    /** The same mod from the other source, if that is what will be installed. */
+    private function sameChosen(?string $project): ?string
+    {
+        $title = SameMod::title($this->projects[$project]['title'] ?? '');
+        if (! $this->isMixed || $title === '' || isset($this->chosen[$project])) {
+            return $project;
+        }
+
+        foreach ($this->chosen as $other) {
+            if (Catalog::sourceOf($other->projectId) !== Catalog::sourceOf($project) && SameMod::title($this->projects[$other->projectId]['title'] ?? '') === $title) {
+                return $other->projectId;
+            }
+        }
+
+        return $project;
+    }
+
+    /** @param list<string> $projects */
+    private function learn(array $projects): void
+    {
+        $this->projects += $this->catalog->projects(array_values(array_unique(array_diff($projects, array_keys($this->projects)))));
     }
 
     private function hasStandIn(?string $project): bool
@@ -169,7 +219,8 @@ final class Resolver
      */
     private function describe(array $roots): array
     {
-        $projects = $this->source->projects([...array_keys($this->chosen), ...array_filter(array_column($this->missing, 'project'))]);
+        $this->learn([...array_keys($this->chosen), ...array_filter(array_column($this->missing, 'project'))]);
+        $projects = $this->projects;
         $title = fn (string $project): string => $projects[$project]['title'] ?? $this->installed($project)->title ?? $project;
         $neededBy = fn (string $key): array => array_map($title, array_keys($this->neededBy[$key] ?? []));
 
@@ -183,17 +234,18 @@ final class Resolver
                     'version' => $version->number,
                     'channel' => $version->channel,
                     'size' => $version->file['size'],
-                    'project' => $projects[$project] ?? ['id' => $project, 'title' => $project, 'icon' => null, 'url' => ModrinthSource::projectUrl($project)],
+                    'project' => $projects[$project] ?? ['id' => $project, 'title' => $project, 'icon' => null, 'url' => Catalog::projectUrl($project)],
                     'replaces' => $installed === null ? null : $installed->version ?? $installed->name(),
                     'needed_by' => $neededBy($project),
                 ];
             }, $this->inOrder($roots)),
-            'enable' => array_values(array_map(fn (ContentFile $file): array => [
-                'path' => $file->path, 'title' => $file->title ?? $file->name(), 'needed_by' => $neededBy($file->project_id),
-            ], $this->enable)),
+            'enable' => array_map(fn (string $project, ContentFile $file): array => [
+                'path' => $file->path, 'title' => $file->title ?? $file->name(), 'needed_by' => $neededBy($project),
+            ], array_keys($this->enable), $this->enable),
             'missing' => array_map(fn (string $key, array $missing): array => [
                 'title' => $missing['project'] === null ? $missing['title'] : $title($missing['project']),
-                'url' => $missing['project'] === null ? null : ModrinthSource::projectUrl($missing['project']),
+                'url' => $missing['url'] ?? ($missing['project'] === null ? null : $projects[$missing['project']]['url'] ?? Catalog::projectUrl($missing['project'])),
+                'blocked' => $missing['url'] !== null,
                 'needed_by' => $neededBy($key),
             ], array_keys($this->missing), $this->missing),
             'conflicts' => array_map(fn (array $pair): array => ['title' => $title($pair[0]), 'with' => $title($pair[1])], $this->conflicts()),
@@ -235,9 +287,11 @@ final class Resolver
     /** @return list<array{string, string}> pairs of projects of which at least one is new */
     private function conflicts(): array
     {
+        $replaced = array_filter(array_map(fn (string $project): ?string => $this->installed($project)?->project_id, array_keys($this->chosen)));
+        $enabled = array_column($this->enable, 'project_id');
         $kept = $this->files
-            ->filter(fn (ContentFile $file): bool => $file->project_id !== null && ! isset($this->chosen[$file->project_id])
-                && ($file->isEnabled() || isset($this->enable[$file->project_id])))
+            ->filter(fn (ContentFile $file): bool => $file->project_id !== null && ! in_array($file->project_id, $replaced, true)
+                && ($file->isEnabled() || in_array($file->project_id, $enabled, true)))
             ->keyBy('project_id')
             ->map(fn (ContentFile $file): ?Version => $file->release())
             ->filter()

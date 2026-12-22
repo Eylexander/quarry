@@ -1,30 +1,34 @@
 # Quarry: a Prism-style Minecraft manager for Pterodactyl v2
 
-"Quarry" is a working name (extension id `quarry`, Tailwind prefix `qy`). Rename before Phase 1 if you prefer something else.
+The extension id is `quarry` and the Tailwind prefix is `qy`.
 
 ## Context
 
 Running a Minecraft server on Pterodactyl still means uploading jars and editing text files by hand. Existing tools that fix this are mostly paid, and the free one found needs Blueprint. The goal is a free, open-source extension that brings Prism Launcher's mod handling to the server page, so a normal user never needs the file manager for everyday setup.
 
-**Decided by you**
+**Goals**
 - First release: mod/plugin manager, server settings forms, modpack install
 - Built and tested first for Paper/Purpur/Spigot and Fabric/Quilt
 - Public release, free
 
-**My calls (change any of them)**
-- Target Panel `^2.0.0` stable (released 2026-12-09), not the beta. Your panel must be updated before installing.
+**Choices**
+- Target Panel `^2.0.0` stable (released 2026-12-09), not the beta. Older panels must be updated before installing.
 - Official Extension SDK, no Blueprint and no panel patches
 - MIT license, as a fresh implementation. Prism is GPL, so we copy its ideas and none of its code.
 - Modrinth first; CurseForge optional through an admin API key, mods only
 
-**Not in the first release:** switching Minecraft version or loader, Forge/NeoForge, proxies, Hangar/SpigotMC, CurseForge modpacks, editing individual mods' config files.
+**Not in the first release:** switching Minecraft version or loader, Forge/NeoForge, proxies, Hangar/SpigotMC, CurseForge modpacks, forms for individual mods' settings (a button opens their files in the panel's editor instead).
 
 ## What the user sees
 
 Two tabs, shown only on supported Minecraft servers:
 
+One menu entry, "Minecraft", with everything on one page:
+
 ```
-Content   [ Installed ] [ Browse ] [ Modpacks* ]        Fabric 1.21.4
+[ Installed ] [ Browse ] [ Modpacks* ] | [ General ] [ World ] [ Players ] [ Advanced ]
+
+Installed                                              Fabric 1.21.4
  [Search...]                      [Add file] [Check updates] [Update all]
  on   Lithium        0.14.3 -> 0.15.0      [Update] [...]
  on   Fabric API     0.119.2   dependency           [...]
@@ -32,7 +36,7 @@ Content   [ Installed ] [ Browse ] [ Modpacks* ]        Fabric 1.21.4
  ! Changes apply after a restart                    [Restart]
                                        * Fabric/Quilt only
 
-Minecraft settings   [ General ] [ World ] [ Players ] [ Advanced ]
+General
  Difficulty [Normal v]   PvP [on]   Max players [20]   MOTD [........]
  Port 25565 (managed by the panel, read-only)
 ```
@@ -96,7 +100,7 @@ tests/   docs/   .github/workflows/
 ### Permissions and admin settings
 - `ext.quarry.view`, `ext.quarry.content` (install, update, remove, packs), `ext.quarry.settings`
 - Docs must state that `content` is as powerful as file upload, because it lets someone run code on that server.
-- Admin settings: CurseForge key (secret), max file size, max pack size, and an egg-to-platform override list for unusual eggs
+- Admin settings: CurseForge key (secret). Size limits and an override list for unusual eggs were planned but not built; the limits are fixed in the code.
 
 ## Safety rules
 1. Never overwrite a jar in place. Download to a temporary name, check the size, swap it in, then remove the old one. On failure the old jar stays.
@@ -112,8 +116,8 @@ tests/   docs/   .github/workflows/
 Each phase ends with something usable and is reviewed before the next.
 
 ### Phase 0: development environment and risk check
-This PC has Node, Git and `gh`, but no WSL distro, Docker or PHP. The panel needs Linux.
-1. With your go-ahead, install WSL2 Ubuntu and Docker inside it (needs admin rights and probably a reboot). A Linux VPS works too.
+The panel needs Linux, so development runs in Docker.
+1. Install Docker (on Windows, with WSL2).
 2. Check out panel `v2.0.0`, run it with MariaDB, Redis and Wings, and create one Paper and one Fabric server from `pterodactyl/game-eggs`.
 3. `git init` the project, save this design to `docs/superpowers/specs/`, and scaffold with `php artisan p:extension:make quarry`.
 4. Throwaway tests that could change the design:
@@ -142,6 +146,13 @@ Platform detection, tab visibility, jar scan and hashing job, Modrinth lookup in
 - Detect edits made elsewhere since the form was opened, and ask instead of overwriting
 - Whitelist, operators and bans: console commands when the server is running, JSON files when it is stopped. Player UUIDs come from Mojang, or are computed for offline-mode servers.
 
+**As built (2026-12-22)**
+- Quarry keeps the comments in `server.properties`, but the game writes the file anew each time it starts and drops them.
+- The game does not answer commands, so Quarry looks for the effect in the files for up to 4 seconds.
+- `whitelist on` and `whitelist off` make a running game write the whole file with the values it started with. Quarry sends the command first and then writes the file, so other saved changes are not lost.
+- Paper and Purpur ignore the difficulty in the file for worlds that exist. On a running server Quarry also sets it by command in the overworld, Nether and End, which works at once. On a stopped one it only counts for new worlds, and the form says so. Worlds added by plugins are left alone.
+- Behind a proxy that checks accounts, the server itself is in offline mode but players have their real ids, so those are looked up.
+
 ### Phase 4: Modrinth modpacks (Fabric/Quilt)
 - Read `modrinth.index.json`, skip files marked unsupported on servers, let the user choose optional ones, apply `overrides` then `server-overrides`
 - **Do not trust the pack's `env` alone.** Prominence II marks all 408 listed mods as required on servers, while Modrinth marks 91 of those versions as client-only. Look every file up by hash and leave those out by default, with the list shown.
@@ -151,11 +162,31 @@ Platform detection, tab visibility, jar scan and hashing job, Modrinth lookup in
 - Pack updates remove files the old version installed and keep any config the user edited
 - If a step fails, stop, report what was done, and offer retry
 
+**As built (2026-12-22)**
+- Everything is downloaded and unpacked in `.quarry-pack` first. Only then are the old files moved to `.quarry-old` and the new ones moved in. If that fails, the old files are moved back, and a retry reuses the downloads and the backup.
+- Many packs are zipped without file permissions, and Wings then unpacks files that the server cannot open. Quarry sets them to 644.
+- Wings also unpacks links, so packs with links in them are refused, as are paths outside the server and more than 4 GB of unpacked files.
+- An update keeps files that changed since the last version. Mods rewrite their own settings, so that includes files the user never touched; they are listed. Another pack brings its own settings and overwrites those in folders, also listed. `server.properties` and other files next to it are always kept.
+- Mods that are not part of the pack can break it, so installing or switching a pack turns them off unless they are ticked to stay. What a kept mod needs stays too. They are renamed to `.disabled`, not deleted. An update of the same pack leaves mods alone that were turned on again.
+- A pack can be removed. That is the same work as installing one with nothing in it: a backup, the pack's files moved aside, and back if it fails. Files that changed, files next to `server.properties` and mods that other mods need stay. Mods of the pack that were updated since go too. Mods that were turned off for the pack stay off.
+- Files of a world are never removed, also in an update or a switch. Parts nobody visited look untouched, but the world is broken without them.
+- A world in the pack is not mixed with one that exists. Mod settings inside the world folder, such as `carpet.conf`, are written.
+- Each installation remembers the backup made for it and the pack before it, so restoring that backup also brings back which pack is installed. After an older backup, no pack is listed.
+- Quarry cannot tell whether a pack works. Simply Optimized 1.20.1-1.0.0 crashes with its own settings, because two of its mods clash.
+
 ### Phase 5: CurseForge and 1.0 release
 - CurseForge search, install and updates when a key is set. Mods whose authors block third-party downloads show a link to download them manually.
 - English strings in language files so others can translate; README, install guide, permission notes, screenshots
 - GitHub Actions: tests, build, `p:extension:doctor`, `p:extension:pack`, attach the `.pteroext` to releases
-- Publishing the repository is a separate step that I will ask you about
+
+**As built (2026-12-22)**
+- CurseForge ids start with `cf-`, so everything else handles both sites the same way. Installed files are looked up on Modrinth first and on CurseForge only if Modrinth does not know them, by CurseForge's own fingerprint.
+- The same mod can be on both sites. Quarry matches them by title or file name, so that a dependency from one site counts as installed when the mod came from the other.
+- **Not tried with a real key.** Search, install and updates are tested against replies made from CurseForge's documentation. Checked for real: the fingerprints of two published files, the download address, and that a wrong key is explained.
+- The gear of a mod or plugin opens its settings files in the panel's file manager. It is found by name, so a mod with unusual file names shows no settings.
+- English and French. Panel 2.0.0 cannot show an extension's texts in another language than English: it asks for `fr+en` together and refuses that itself. So Quarry has its own endpoint for them. The language is the one chosen in the panel if that is not English, or else the browser's. Jobs are told the language, so that their errors are in it too.
+- Permission descriptions and the label of the key are not translatable yet, because the panel reads them once at start.
+- Removing the extension keeps its tables and settings; the panel does this for all extensions.
 
 ### Later
 Version and loader switching (makes modpacks one-click), Forge/NeoForge, Hangar, mod config forms, proxies.
@@ -171,9 +202,7 @@ Version and loader switching (makes modpacks one-click), Forge/NeoForge, Hangar,
 **End to end, on the local panel with Playwright**
 1. Fabric: install a mod with dependencies, start the server, confirm in the console that it loaded, disable it, restart, confirm it is gone
 2. Paper: install an older plugin version, update it, confirm a single jar remains and the server starts
-3. Change difficulty and MOTD, restart, confirm the values hold and comments survive
+3. Change difficulty and MOTD, restart, confirm the values hold in the file and in the game
 4. Install a small Fabric modpack, start the server, then restore the backup
 5. Repeat step 1 with Wings remote downloads disabled
 6. Install the packed `.pteroext` on a clean 2.0.0 panel, then disable and remove it and confirm the panel still works
-
-Last, you install it on your own panel once it is on 2.0.0, starting with a test server.

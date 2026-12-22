@@ -20,14 +20,14 @@ run() { # name database paths... -- pest arguments
     php -d memory_limit=1G vendor/bin/pest --bootstrap vendor/autoload.php --colors=never "$@" > /tmp/$name.log 2>&1
     echo $? > /tmp/$name.exit
 }
-cd tests/Quarry/Feature && changes=tests/Quarry/Feature/ChangeTest.php && others=$(ls *Test.php | grep -v ChangeTest | sed 's#^#tests/Quarry/Feature/#') && cd /panel || exit 1
+cd tests/Quarry/Feature && packs='tests/Quarry/Feature/PackTest.php tests/Quarry/Feature/PackRemovalTest.php tests/Quarry/Feature/LanguageTest.php tests/Quarry/Feature/ConfigTest.php tests/Quarry/Feature/CurseForgeTest.php' && others=$(ls *Test.php | grep -vE '^(Pack|PackRemoval|Language|Config|CurseForge)Test' | sed 's#^#tests/Quarry/Feature/#') && cd /panel || exit 1
 run unit testing tests/Quarry/Unit &
-run changes testing $changes "$@" &
+run packs testing $packs "$@" &
 run others testing_b $others "$@" &
 wait
 
 failed=0
-for name in unit changes others; do
+for name in unit packs others; do
     code=$(cat /tmp/$name.exit)
     echo "== $name (exit $code)"
     if [ "$code" = 0 ]; then

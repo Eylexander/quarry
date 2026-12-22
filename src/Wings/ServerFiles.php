@@ -14,6 +14,7 @@ use Psr\Http\Message\StreamInterface;
 use Pterodactyl\Facades\Activity;
 use Pterodactyl\Models\Server;
 use Quarry\Content\StepFailed;
+use Quarry\Text;
 use RuntimeException;
 
 /**
@@ -51,16 +52,35 @@ final class ServerFiles
         return $head;
     }
 
-    /** The SHA-512 of a file that is expected to be exactly $size bytes long. */
-    public function sha512(Server $server, string $path, int $size): string
+    /** The hash of a file that is expected to be exactly $size bytes long. */
+    public function hash(Server $server, string $path, int $size, string $algorithm): string
+    {
+        $hash = hash_init($algorithm);
+        $this->each($server, $path, $size, fn (string $chunk): bool => hash_update($hash, $chunk));
+
+        return hash_final($hash);
+    }
+
+    /** Copies a file that is expected to be exactly $size bytes long to the panel's disk. */
+    public function copyTo(Server $server, string $path, int $size, string $target): void
+    {
+        $file = fopen($target, 'wb') ?: throw new RuntimeException("Cannot write to {$target}.");
+        try {
+            $this->each($server, $path, $size, fn (string $chunk): int|false => fwrite($file, $chunk));
+        } finally {
+            fclose($file);
+        }
+    }
+
+    /** @param callable(string): mixed $do */
+    private function each(Server $server, string $path, int $size, callable $do): void
     {
         $body = $this->open($server, $path)->throw()->toPsrResponse()->getBody();
-        $hash = hash_init('sha512');
         $read = 0;
         try {
             while (! $body->eof()) {
                 $chunk = $this->read($body, self::CHUNK);
-                hash_update($hash, $chunk);
+                $do($chunk);
                 $read += strlen($chunk);
             }
         } finally {
@@ -69,8 +89,6 @@ final class ServerFiles
 
         // A dropped connection ends the stream early without an error.
         throw_if($read !== $size, RuntimeException::class, "Read {$read} of {$size} bytes.");
-
-        return hash_final($hash);
     }
 
     /**
@@ -79,16 +97,18 @@ final class ServerFiles
      *
      * @throws StepFailed
      */
-    public function copyFrom(string $url, string $userAgent, Server $server, string $path, int $size, string $sha512): void
+    public function copyFrom(string $url, string $userAgent, Server $server, string $path, int $size, string $hash, string $algorithm = 'sha512'): void
     {
         $name = basename($url);
+        // GitHub, from which modpacks may take files, sends them from another address.
+        $redirects = parse_url($url, PHP_URL_HOST) === 'cdn.modrinth.com' ? false : ['max' => 3, 'protocols' => ['https']];
         try {
             $source = Http::withUserAgent($userAgent)
                 ->connectTimeout(5)
                 ->timeout(self::COPY_TIMEOUT)
-                ->withOptions(['stream' => true, 'read_timeout' => self::TIMEOUT, 'allow_redirects' => false])
+                ->withOptions(['stream' => true, 'read_timeout' => self::TIMEOUT, 'allow_redirects' => $redirects])
                 ->get($url)->throw()->toPsrResponse()->getBody();
-            $body = new HashedStream($source);
+            $body = new HashedStream($source, $algorithm);
             $this->node($server)
                 ->timeout(self::COPY_TIMEOUT)
                 ->withHeaders(['Content-Length' => (string) $size])
@@ -96,11 +116,11 @@ final class ServerFiles
                 ->withQueryParameters(['file' => '/'.$path])
                 ->post("/api/servers/{$server->uuid}/files/write")->throw();
         } catch (ConnectionException|RequestException $exception) {
-            throw new StepFailed(rawurldecode($name).' could not be passed on to the machine running this server.', previous: $exception);
+            throw new StepFailed(Text::get('errors.not_passed_on', ['name' => rawurldecode($name)]), previous: $exception);
         }
 
         Activity::event('server:file.write')->subject($server)->property('file', $path)->log();
-        throw_unless(hash_equals($sha512, $body->digest()), StepFailed::class, rawurldecode($name).' is not the file that was published.');
+        throw_unless(hash_equals($hash, $body->digest()), StepFailed::class, Text::get('errors.not_published', ['name' => rawurldecode($name)]));
     }
 
     private function read(StreamInterface $body, int $length): string

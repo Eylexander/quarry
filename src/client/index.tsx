@@ -10,6 +10,6 @@ function useIsSupported({ server }: ScreenContext): boolean {
 
 export default definePterodactylExtension({
     setup({ screens }) {
-        screens.register('content', () => import('./screens/ContentScreen'), { visible: useIsSupported });
+        screens.register('minecraft', () => import('./screens/MinecraftScreen'), { visible: useIsSupported });
     },
 });

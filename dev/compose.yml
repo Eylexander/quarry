@@ -14,6 +14,7 @@ x-extension: &extension
   - ../src:/app/extensions/quarry/src
   - ../routes:/app/extensions/quarry/routes
   - ../database:/app/extensions/quarry/database
+  - ../resources:/app/extensions/quarry/resources
   - ../dist:/app/extensions/quarry/dist
 
 services:
@@ -47,6 +48,9 @@ services:
     environment:
       <<: *database
       DB_DATABASE: panel
+      # Otherwise the container makes one for itself, and a new container cannot read what the last one stored.
+      APP_KEY: base64:cXVhcnJ5LWRldi1vbmx5LWtleS0zMi1ieXRlcyEhISE=
+      HASHIDS_SALT: quarry-dev-only
       APP_URL: http://localhost:8088
       APP_ENV: local
       APP_DEBUG: "true"
@@ -91,6 +95,8 @@ services:
       <<: *database
       DB_DATABASE: testing
       COMPOSER_ALLOW_SUPERUSER: "1"
+      # There is no git in the image to tell, and Composer refuses versions with known holes.
+      COMPOSER_ROOT_VERSION: "2.0.0"
       APP_KEY: base64:cXVhcnJ5LWRldi1vbmx5LWtleS0zMi1ieXRlcyEhISE=
       HASHIDS_SALT: quarry-dev-only
       REDIS_HOST: cache
@@ -110,6 +116,7 @@ services:
       - ../src:/ext/quarry/src
       - ../routes:/ext/quarry/routes
       - ../database:/ext/quarry/database
+      - ../resources:/ext/quarry/resources
 
 volumes:
   db:

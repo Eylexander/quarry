@@ -15,9 +15,9 @@ final class HashedStream implements StreamInterface
 
     private readonly HashContext $hash;
 
-    public function __construct(private StreamInterface $stream)
+    public function __construct(private StreamInterface $stream, string $algorithm)
     {
-        $this->hash = hash_init('sha512');
+        $this->hash = hash_init($algorithm);
     }
 
     public function read(int $length): string
@@ -33,7 +33,7 @@ final class HashedStream implements StreamInterface
         return false;
     }
 
-    /** The SHA-512 of everything read so far. */
+    /** The hash of everything read so far. */
     public function digest(): string
     {
         return hash_final(hash_copy($this->hash));

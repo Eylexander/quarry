@@ -8,13 +8,22 @@ use Pterodactyl\Contracts\Files\ListsDirectories;
 use Pterodactyl\Exceptions\Http\Connection\DaemonConnectionException;
 use Pterodactyl\Models\Server;
 
-/** Lists the files of one folder in the root of a server. */
+/** Lists one folder of a server. */
 final readonly class ServerFolder
 {
     public function __construct(private ListsDirectories $directories) {}
 
     /** @return array<string, array{size: int, modified: string}> by name; empty when there is no such folder */
     public function files(Server $server, string $folder): array
+    {
+        return array_map(
+            fn (array $entry): array => ['size' => $entry['size'], 'modified' => $entry['modified']],
+            array_filter($this->entries($server, $folder), fn (array $entry): bool => $entry['file']),
+        );
+    }
+
+    /** @return array<string, array{size: int, modified: string, file: bool}> the files and folders in it, by name */
+    public function entries(Server $server, string $folder): array
     {
         try {
             $entries = $this->directories->list($server, '/'.$folder);
@@ -26,18 +35,27 @@ final readonly class ServerFolder
             return [];
         }
 
-        $files = [];
+        $found = [];
         foreach ($entries as $entry) {
-            if (($entry['file'] ?? false) && isset($entry['name'])) {
-                $files[$entry['name']] = ['size' => $entry['size'] ?? 0, 'modified' => $entry['modified'] ?? ''];
+            if (isset($entry['name'])) {
+                $found[$entry['name']] = ['size' => $entry['size'] ?? 0, 'modified' => $entry['modified'] ?? '', 'file' => $entry['file'] ?? false];
             }
         }
 
-        return $files;
+        return $found;
     }
 
     private function exists(Server $server, string $folder): bool
     {
-        return in_array($folder, array_column($this->directories->list($server, '/'), 'name'), true);
+        $parent = '';
+        foreach (explode('/', $folder) as $name) {
+            if (! in_array($name, array_column($this->directories->list($server, '/'.$parent), 'name'), true)) {
+                return false;
+            }
+
+            $parent = ltrim($parent.'/'.$name, '/');
+        }
+
+        return true;
     }
 }

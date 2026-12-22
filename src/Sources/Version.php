@@ -11,14 +11,15 @@ use Quarry\Platform\Software;
 /**
  * A published version of a mod or plugin.
  *
- * @phpstan-type Dependency array{project_id: string|null, version_id: string|null, file_name: string|null, dependency_type: string}
+ * @phpstan-type Dependency array{project_id: string|null, version_id: string|null, file_name: string|null, dependency_type: string, title: string|null}
  */
 final readonly class Version
 {
     /** From the most to the least stable. */
     public const array CHANNELS = ['release', 'beta', 'alpha'];
 
-    private const string FILE_HOST = 'cdn.modrinth.com';
+    /** Where files may come from => the hash that is known for them. */
+    private const array FILE_HOSTS = ['cdn.modrinth.com' => 'sha512', 'mediafilez.forgecdn.net' => 'sha1'];
 
     private const array NOT_FOR_SERVERS = ['client_only', 'singleplayer_only'];
 
@@ -29,7 +30,8 @@ final readonly class Version
      * @param  list<string>  $loaders
      * @param  list<string>  $minecraft
      * @param  list<Dependency>  $dependencies
-     * @param  array{name: string, url: string, size: int, sha512: string}|null  $file  null when there is none that is safe to install
+     * @param  array{name: string, url: string, size: int, algorithm: string, hash: string}|null  $file  null when there is none that is safe to install
+     * @param  string|null  $page  the project's page on CurseForge
      */
     private function __construct(
         public string $id,
@@ -42,6 +44,7 @@ final readonly class Version
         public ?string $environment,
         public array $dependencies,
         public ?array $file,
+        public ?string $page,
     ) {}
 
     /** @param array<string, mixed> $data as Modrinth sends it, or from toArray() */
@@ -61,8 +64,10 @@ final readonly class Version
                 'version_id' => $dependency['version_id'] ?? null,
                 'file_name' => $dependency['file_name'] ?? null,
                 'dependency_type' => $dependency['dependency_type'],
+                'title' => $dependency['title'] ?? null,
             ], $data['dependencies'] ?? []),
             self::chooseFile($data['files'] ?? []),
+            $data['page'] ?? null,
         );
     }
 
@@ -103,13 +108,25 @@ final readonly class Version
         return [];
     }
 
+    /** Whether it can be installed here. */
     public function runsOn(Platform $platform): bool
     {
+        return $this->file !== null && $this->suits($platform);
+    }
+
+    /** Whether it would run here, even if it has to be downloaded by hand. */
+    public function suits(Platform $platform): bool
+    {
         return $platform->software instanceof Software
-            && $this->file !== null
             && ! in_array($this->environment, self::NOT_FOR_SERVERS, true)
             && array_intersect($platform->software->loaders(), $this->loaders) !== []
             && in_array($platform->minecraft, $this->minecraft, true);
+    }
+
+    /** The page to download it from, if its author does not let other programs do that. */
+    public function manualDownload(): ?string
+    {
+        return $this->file === null && $this->page !== null ? $this->page.'/files/'.substr($this->id, 3) : null;
     }
 
     public function publishedAt(): int
@@ -141,8 +158,9 @@ final readonly class Version
                 'url' => $this->file['url'],
                 'size' => $this->file['size'],
                 'primary' => true,
-                'hashes' => ['sha512' => $this->file['sha512']],
+                'hashes' => [$this->file['algorithm'] => $this->file['hash']],
             ]],
+            'page' => $this->page,
         ];
     }
 
@@ -156,7 +174,7 @@ final readonly class Version
 
     /**
      * @param  list<array<string, mixed>>  $files
-     * @return array{name: string, url: string, size: int, sha512: string}|null
+     * @return array{name: string, url: string, size: int, algorithm: string, hash: string}|null
      */
     private static function chooseFile(array $files): ?array
     {
@@ -164,16 +182,17 @@ final readonly class Version
         foreach ($files as $file) {
             $name = $file['filename'] ?? '';
             $url = $file['url'] ?? '';
-            $sha512 = $file['hashes']['sha512'] ?? '';
+            $algorithm = self::FILE_HOSTS[parse_url($url, PHP_URL_HOST)] ?? 'sha512';
+            $hash = $file['hashes'][$algorithm] ?? '';
             $size = $file['size'] ?? 0;
             // Sources and other extras have a type; the file to install has none.
             if (($file['file_type'] ?? null) === null
                 && self::isSafeName($name)
                 && parse_url($url, PHP_URL_SCHEME) === 'https'
-                && parse_url($url, PHP_URL_HOST) === self::FILE_HOST
+                && isset(self::FILE_HOSTS[parse_url($url, PHP_URL_HOST)])
                 && $size > 0
-                && preg_match('/^[0-9a-f]{128}$/D', $sha512) === 1) {
-                return ['name' => $name, 'url' => $url, 'size' => $size, 'sha512' => $sha512];
+                && preg_match($algorithm === 'sha1' ? '/^[0-9a-f]{40}$/D' : '/^[0-9a-f]{128}$/D', $hash) === 1) {
+                return ['name' => $name, 'url' => $url, 'size' => $size, 'algorithm' => $algorithm, 'hash' => $hash];
             }
         }
 

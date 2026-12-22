@@ -10,7 +10,10 @@ final class EggReader
     /** Longer names first: "neoforge" contains "forge". */
     private const array NAMES = ['neoforge', 'forge', 'fabric', 'quilt', 'purpur', 'folia', 'paper', 'spigot', 'velocity', 'waterfall', 'bungeecord'];
 
-    private const array VERSION_VARIABLES = ['MINECRAFT_VERSION', 'MC_VERSION', 'VANILLA_VERSION', 'DL_VERSION'];
+    public const array VERSION_VARIABLES = ['MINECRAFT_VERSION', 'MC_VERSION', 'VANILLA_VERSION', 'DL_VERSION'];
+
+    /** FABRIC_VERSION is not one: it is the version of the installer. */
+    public const array LOADER_VARIABLES = ['LOADER_VERSION', 'FABRIC_LOADER_VERSION', 'QUILT_LOADER_VERSION'];
 
     /** @param array<string, string|null> $variables */
     public static function read(string $egg, array $variables): ?Detection

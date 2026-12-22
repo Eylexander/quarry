@@ -108,8 +108,8 @@ test('what cannot be found is named, and the rest can still be installed', funct
     ($this->plan)(['project' => 'mod'])->assertOk()
         ->assertJsonPath('changes.*.version_id', ['mod-1'])
         ->assertJsonPath('missing', [
-            ['title' => 'Gone', 'url' => 'https://modrinth.com/project/gone', 'needed_by' => ['Mod']],
-            ['title' => 'external.jar', 'url' => null, 'needed_by' => ['Mod']],
+            ['title' => 'Gone', 'url' => 'https://modrinth.com/project/gone', 'blocked' => false, 'needed_by' => ['Mod']],
+            ['title' => 'external.jar', 'url' => null, 'blocked' => false, 'needed_by' => ['Mod']],
         ]);
 });
 

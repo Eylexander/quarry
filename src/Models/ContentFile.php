@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Quarry\Models;
 
 use Illuminate\Database\Eloquent\Model;
-use Quarry\Sources\ModrinthSource;
+use Quarry\Sources\Catalog;
 use Quarry\Sources\Version;
 
 /**
@@ -34,9 +34,12 @@ final class ContentFile extends Model
     /** Read, but the source has not been asked about it yet. */
     public const string HASHED = 'hashed';
 
+    /** Not on Modrinth, and CurseForge has not been asked yet. */
+    public const string UNLISTED = 'unlisted';
+
     public const string KNOWN = 'known';
 
-    /** The source does not have it: a private build, or one from another site. */
+    /** No source has it: a private build, or one from another site. The source names CurseForge if it was asked. */
     public const string UNKNOWN = 'unknown';
 
     /** Could not be read. */
@@ -64,7 +67,7 @@ final class ContentFile extends Model
     /** Whether the scan has not reached this file yet. */
     public function isWaiting(): bool
     {
-        return in_array($this->status, [self::PENDING, self::HASHED], true);
+        return in_array($this->status, [self::PENDING, self::HASHED, self::UNLISTED], true);
     }
 
     public function release(): ?Version
@@ -83,7 +86,7 @@ final class ContentFile extends Model
             'name' => $this->name(),
             'enabled' => $this->isEnabled(),
             'size' => $this->size,
-            'status' => $this->status,
+            'status' => $this->status === self::UNLISTED ? self::HASHED : $this->status,
             'version' => $this->version,
             'version_id' => $this->version_id,
             'needed_by' => $neededBy,
@@ -91,7 +94,7 @@ final class ContentFile extends Model
                 'id' => $this->project_id,
                 'title' => $this->title ?? $this->name(),
                 'icon' => $this->icon_url,
-                'url' => ModrinthSource::projectUrl($this->project_id),
+                'url' => $this->details['page'] ?? Catalog::projectUrl($this->project_id),
             ],
         ];
     }

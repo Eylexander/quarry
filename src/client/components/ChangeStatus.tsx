@@ -1,78 +1,53 @@
-import { Alert, Button, ProgressBar, httpErrorToHuman, toast, useSendServerPower, useServerPermission } from '@pterodactyl/sdk';
-import { useEffect, useRef, useState } from 'react';
-import { useDismissChange, type Change, type Content } from '../api';
+import { Alert, Button, ProgressBar, httpErrorToHuman, toast, useServerPermission } from '@pterodactyl/sdk';
+import { useEffect, useRef } from 'react';
+import { useDismissChange, useRetryChange, type Change } from '../api';
+import { useText } from '../text';
 
-/** What is being changed, what went wrong with it, and whether the server has to restart for it. */
-export default function ChangeStatus({ uuid, content: { change, restart } }: { uuid: string; content: Content }) {
+/** What is being changed, or what went wrong with it. */
+export default function ChangeStatus({ uuid, change }: { uuid: string; change: Change }) {
+    const t = useText();
     const wasRunning = useRef(false);
-    const status = change?.status;
+    const { status, removes } = change;
     useEffect(() => {
-        if (wasRunning.current && status === 'done') toast.success('Everything is installed.');
+        if (wasRunning.current && status === 'done') toast.success(t(removes ? 'change.removed' : 'change.done'));
         wasRunning.current = status === 'running';
-    }, [status]);
+    }, [status, removes, t]);
 
-    return (
-        <>
-            {change?.status === 'running' && <Running change={change} />}
-            {change?.status === 'failed' && <Failed uuid={uuid} change={change} />}
-            {restart && change?.status !== 'running' && <Restart uuid={uuid} />}
-        </>
-    );
+    if (status === 'running') return <Running change={change} />;
+    return status === 'failed' ? <Failed uuid={uuid} change={change} /> : null;
 }
 
 function Running({ change }: { change: Change }) {
+    const t = useText();
     return (
         <div role='status' className='qy:grid qy:gap-2 qy:text-sm'>
             <p>
-                Installing {change.current} ({change.done + 1} of {change.total}). You can leave this page.
+                {t(change.removes ? 'change.removing' : 'change.running', { title: change.current ?? t('change.a_file'), progress: change.stage ?? t('change.progress', { position: change.done + 1, total: change.total }) })}
             </p>
-            <ProgressBar label='Installation progress' value={Math.round((100 * change.done + change.percent) / change.total)} />
+            <ProgressBar label={t('change.progress_label')} value={Math.round((100 * change.done + change.percent) / change.total)} />
         </div>
     );
 }
 
 function Failed({ uuid, change }: { uuid: string; change: Change }) {
+    const t = useText();
     const dismiss = useDismissChange(uuid);
+    const retry = useRetryChange(uuid);
     const allowed = useServerPermission('ext.quarry.content');
     return (
-        <Alert type='danger' title={`${change.current ?? 'A file'} was not installed`}>
+        <Alert type='danger' title={t(change.removes ? 'change.not_removed' : 'change.failed', { title: change.current ?? t('change.a_file') })}>
             <p>{change.error}</p>
-            {change.total > 1 && (
-                <p>
-                    {change.done} of {change.total} files were done before that. The rest was left as it was.
-                </p>
-            )}
+            {change.total > 1 && <p>{t('change.partly', { done: change.done, total: change.total })}</p>}
             {allowed && (
-                <Button className='qy:mt-3' size='small' isLoading={dismiss.isPending} onClick={() => dismiss.mutate(undefined)}>
-                    Dismiss
-                </Button>
-            )}
-        </Alert>
-    );
-}
-
-function Restart({ uuid }: { uuid: string }) {
-    const allowed = useServerPermission('control.restart');
-    const { mutateAsync, isPending } = useSendServerPower(uuid);
-    const [sent, setSent] = useState(false);
-    if (sent) return null;
-
-    const restart = () =>
-        mutateAsync({ signal: 'restart' }).then(
-            () => setSent(true),
-            (error: unknown) => toast.error(httpErrorToHuman(error)),
-        );
-
-    return (
-        <Alert type='info'>
-            <div className='qy:flex qy:flex-wrap qy:items-center qy:justify-between qy:gap-3'>
-                <p>Changes take effect after a restart.</p>
-                {allowed && (
-                    <Button size='small' isLoading={isPending} onClick={() => void restart()}>
-                        Restart
+                <div className='qy:mt-3 qy:flex qy:gap-2'>
+                    <Button size='small' isLoading={retry.isPending} disabled={dismiss.isPending} onClick={() => retry.mutate(undefined)}>
+                        {t('try_again')}
                     </Button>
-                )}
-            </div>
+                    <Button.Text size='small' disabled={retry.isPending || dismiss.isPending} onClick={() => dismiss.mutate(undefined)}>
+                        {t('change.dismiss')}
+                    </Button.Text>
+                </div>
+            )}
         </Alert>
     );
 }
