@@ -10,7 +10,7 @@ A free Minecraft manager for [Pterodactyl](https://pterodactyl.io) Panel 2. It a
 - **Settings of a mod:** the gear next to a mod or plugin opens its settings in the panel's file editor.
 - **Modpacks:** install, update, switch and remove Modrinth modpacks on Fabric and Quilt. You see every change before it happens. Mods that are not part of the new modpack are turned off, not deleted, unless you choose to keep them. Removing a modpack leaves your worlds, your own mods and the settings you changed.
 - **Server settings:** `server.properties` as a form with explanations, plus the whitelist, operators and bans.
-- **CurseForge (optional):** with an API key, you can also find, install and update mods and plugins from CurseForge.
+- **CurseForge (optional, experimental):** with an API key, you can also find, install and update mods and plugins from CurseForge.
 
 | Searching for mods | What a modpack changes | Server settings |
 |---|---|---|
@@ -30,7 +30,7 @@ You need Pterodactyl Panel 2.0.0 or newer. Wings needs no changes.
 Or on the command line, in the folder of the panel:
 
 ```sh
-php artisan p:extension:install quarry-1.0.0.pteroext
+php artisan p:extension:install quarry-1.0.2.pteroext
 php artisan p:extension:enable quarry
 ```
 
@@ -41,6 +41,8 @@ Installing mods happens in the panel's queue worker, so you can close the page w
 To remove Quarry, open **Extensions** in the admin area. Your servers keep their mods and settings. The database tables that start with `quarry_` stay too, so nothing is lost if you install it again.
 
 ### CurseForge
+
+**This part is experimental.** It was built from CurseForge's documentation and has not been tried with a real API key yet. If you use it, please [report](../../issues) what works and what does not.
 
 1. Get an API key at [console.curseforge.com](https://console.curseforge.com).
 2. Enter it in Quarry's settings under **Extensions** in the admin area. Administrators also find a link to it on the Minecraft page.
@@ -64,6 +66,19 @@ The owner of a server can do everything. For other users, choose:
 **Give `content` only to people you would let upload files.** Mods and plugins are programs, so whoever installs them can run any code on that server. **`settings` is powerful too:** it lets a user make themselves an operator.
 
 A few buttons also need one of the panel's own permissions: `file.read` to open a mod's settings, `file.create` to add a file, and `control.stop` or `control.restart` to stop or restart the server.
+
+## What Quarry sends to others
+
+Quarry has no telemetry. It contacts these services, and none of them get details of your panel, servers or users beyond what is listed:
+
+| Service | When | What it gets |
+|---|---|---|
+| Modrinth | Listing, searching, installing and updating | Checksums of your mod and plugin files, searches, project ids, and the Minecraft version and loader. |
+| CurseForge | The same, only with an API key | Your API key, fingerprints of files that Modrinth does not know, searches, project ids, and the Minecraft version and loader. |
+| Mojang | Adding a player to a list while the server is stopped | The name of that player. |
+| GitHub and GitLab | Installing a modpack with files hosted there | The download request. |
+
+Requests come from the panel, and downloads from the node or the panel. Icons are loaded by the browser from Modrinth or CurseForge, which therefore see the address of whoever looks at the page.
 
 ## Translate
 
@@ -94,6 +109,12 @@ docker compose -f dev/compose.yml exec panel php artisan p:user:make
 docker compose -f dev/compose.yml exec panel php artisan p:extension:enable quarry
 ```
 
+Or fill it with an administrator (`dev`, password `quarry-dev-only`), a node and two servers, instead of making a user yourself:
+
+```sh
+docker compose -f dev/compose.yml exec -T panel php < dev/seed.php
+```
+
 To manage real game servers there, also start the node with `--profile wings` and connect it in the admin area.
 
 To run the PHP tests:
@@ -103,7 +124,13 @@ docker compose -f dev/compose.yml exec tests composer install    # the first tim
 docker compose -f dev/compose.yml exec tests sh ../quarry/dev/test.sh
 ```
 
-To release, set the version in `extension.json`, commit, and push a tag such as `v1.0.0`. GitHub Actions tests it, packs it and attaches it to a release.
+To release, set the version in `extension.json` and `package.json`, describe it in [CHANGELOG.md](CHANGELOG.md), commit, and push a tag such as `v1.0.2`. GitHub Actions tests it, packs it and attaches it to a release.
+
+How Quarry works inside, and why, is in [docs/design.md](docs/design.md).
+
+## Contribute
+
+Bug reports, ideas, translations and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Please report security problems [privately](SECURITY.md).
 
 ## License
 

@@ -207,7 +207,7 @@ final readonly class PackInstaller
     private function copy(Server $server, string $name, array $file): void
     {
         try {
-            $this->files->copyFrom($file['url'], ModrinthSource::USER_AGENT, $server, self::NEW.'/'.$name, $file['size'], $file['sha512']);
+            $this->files->copyFrom($file['url'], ModrinthSource::userAgent(), $server, self::NEW.'/'.$name, $file['size'], $file['sha512']);
         } catch (StepFailed $failure) {
             // It can have the right size and still be wrong, and would then be taken for complete.
             $this->deletes->delete($server, '/'.self::NEW, [$name]);

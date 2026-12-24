@@ -23,12 +23,17 @@ final class ModrinthSource
 
     public const int PER_PAGE = 20;
 
-    /** Modrinth asks for a name it can recognise. It gets no user, server or panel details. */
-    public const string USER_AGENT = 'quarry-pterodactyl/1.0.0';
-
     private const int BATCH = 100;
 
     private const int SEARCH_CACHE_SECONDS = 60;
+
+    /** Modrinth asks for a name it can recognise. It gets no user, server or panel details. */
+    public static function userAgent(): string
+    {
+        static $version = json_decode((string) file_get_contents(dirname(__DIR__, 2).'/extension.json'))->version;
+
+        return "quarry-pterodactyl/{$version} (+https://github.com/Eylexander/quarry)";
+    }
 
     public static function projectUrl(string $id): string
     {
@@ -207,7 +212,7 @@ final class ModrinthSource
     {
         try {
             $response = $send(Http::baseUrl('https://api.modrinth.com/v2')
-                ->withUserAgent(self::USER_AGENT)
+                ->withUserAgent(self::userAgent())
                 ->acceptJson()
                 ->connectTimeout(5)
                 ->timeout(15));

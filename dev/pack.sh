@@ -5,6 +5,8 @@ set -e
 cd "$(dirname "$0")/.."
 rm -rf build && mkdir -p build/quarry
 cp -r extension.json composer.json src routes resources database dist build/quarry/
+# The panel only packs certain folders, so the license goes into one of them.
+cp LICENSE build/quarry/resources/
 chmod -R a+rwX build
 MSYS_NO_PATHCONV=1 docker run --rm --entrypoint sh -e APP_KEY=base64:cXVhcnJ5LWRldi1vbmx5LWtleS0zMi1ieXRlcyEhISE= -e CACHE_STORE=array \
     -v "$(pwd -W 2>/dev/null || pwd)/build:/build" ghcr.io/pterodactyl/panel:v2.0.0 -c '

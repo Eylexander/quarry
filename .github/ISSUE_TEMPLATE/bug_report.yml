@@ -1,0 +1,37 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Also say what you expected instead, and how to make it happen again.
+    validations:
+      required: true
+  - type: input
+    id: quarry
+    attributes:
+      label: Quarry version
+      description: Shown under Extensions in the admin area.
+      placeholder: 1.0.2
+    validations:
+      required: true
+  - type: input
+    id: panel
+    attributes:
+      label: Panel and Wings versions
+      placeholder: Panel 2.0.0, Wings 1.13.6
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: Server software and Minecraft version
+      placeholder: Fabric 1.20.1
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error messages or logs
+      description: From the page, the browser's console or the panel's log. Remove passwords, keys and addresses first.
+      render: text

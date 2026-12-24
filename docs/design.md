@@ -1,5 +1,7 @@
 # Quarry: a Prism-style Minecraft manager for Pterodactyl v2
 
+This is the plan Quarry was built from. The parts headed "As built" say where the result differs from it.
+
 The extension id is `quarry` and the Tailwind prefix is `qy`.
 
 ## Context
@@ -109,7 +111,7 @@ tests/   docs/   .github/workflows/
 4. Reject any filename or pack path that is absolute, contains `..`, or leaves the server folder. Cap entry count and unpacked size when reading packs.
 5. When the panel downloads a file itself, verify its SHA-512. When Wings downloads it, verify the exact size.
 6. Show mod descriptions as plain text with a link to the project page, never as raw HTML.
-7. Send Modrinth a `quarry-pterodactyl/<version>` user agent with no user or server details.
+7. Send Modrinth a user agent with Quarry's name, version and repository, and no user or server details.
 
 ## Phases
 
@@ -119,7 +121,7 @@ Each phase ends with something usable and is reviewed before the next.
 The panel needs Linux, so development runs in Docker.
 1. Install Docker (on Windows, with WSL2).
 2. Check out panel `v2.0.0`, run it with MariaDB, Redis and Wings, and create one Paper and one Fabric server from `pterodactyl/game-eggs`.
-3. `git init` the project, save this design to `docs/superpowers/specs/`, and scaffold with `php artisan p:extension:make quarry`.
+3. `git init` the project, save this design to `docs/`, and scaffold with `php artisan p:extension:make quarry`.
 4. Throwaway tests that could change the design:
    - memory and time to hash a 50 MB jar through the panel, which sets the size cap
    - a foreground Wings download, and the exact error when downloads are disabled

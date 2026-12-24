@@ -34,7 +34,7 @@ final class QuarryProvider extends ExtensionProvider
         $this->registerSettings(new ExtensionSettingsDefinition($this->settings(), [
             ExtensionSettingDefinition::make(CurseForgeSource::KEY, 'curseforge_key', '', ['nullable', 'string', 'max:200'])
                 ->label('CurseForge API key')
-                ->help('Optional. With a key, Quarry also finds and updates mods and plugins from CurseForge. You get one at console.curseforge.com.')
+                ->help('Optional and experimental. With a key, Quarry also finds and updates mods and plugins from CurseForge. You get one at console.curseforge.com.')
                 ->field('password')
                 ->secret(),
         ]));

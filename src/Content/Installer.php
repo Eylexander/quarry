@@ -147,7 +147,7 @@ final readonly class Installer
             // The node may not download from the internet, or is busy doing so.
             throw_unless($exception->getStatusCode() === 400, $exception);
             try {
-                $this->files->copyFrom($file['url'], ModrinthSource::USER_AGENT, $server, $folder.'/'.$part, $file['size'], $file['hash'], $file['algorithm']);
+                $this->files->copyFrom($file['url'], ModrinthSource::userAgent(), $server, $folder.'/'.$part, $file['size'], $file['hash'], $file['algorithm']);
             } catch (StepFailed $failure) {
                 $this->delete($server, $folder, [$part]);
 

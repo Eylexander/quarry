@@ -54,7 +54,7 @@ final class PackReader
         $from = max(0, $from);
         throw_if($to < $from, PackUnusable::class, Text::get('errors.pack_damaged'));
         try {
-            $response = Http::withUserAgent(ModrinthSource::USER_AGENT)->connectTimeout(5)->timeout(20)
+            $response = Http::withUserAgent(ModrinthSource::userAgent())->connectTimeout(5)->timeout(20)
                 ->withOptions(['allow_redirects' => false, 'stream' => true])
                 ->withHeaders(['Range' => "bytes={$from}-{$to}"])
                 ->get($version->url)->throw();

@@ -330,7 +330,7 @@ final class CurseForgeSource
     {
         try {
             $response = $send(Http::baseUrl('https://api.curseforge.com/v1')
-                ->withUserAgent(ModrinthSource::USER_AGENT)
+                ->withUserAgent(ModrinthSource::userAgent())
                 ->withHeaders(['x-api-key' => $this->key()])
                 ->withOptions(['allow_redirects' => false])
                 ->acceptJson()

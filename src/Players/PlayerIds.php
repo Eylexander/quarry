@@ -40,7 +40,7 @@ final readonly class PlayerIds
     private function account(string $name): array
     {
         try {
-            $response = Http::withUserAgent(ModrinthSource::USER_AGENT)->connectTimeout(5)->timeout(10)
+            $response = Http::withUserAgent(ModrinthSource::userAgent())->connectTimeout(5)->timeout(10)
                 ->get('https://api.mojang.com/users/profiles/minecraft/'.rawurlencode($name));
             abort_if(in_array($response->status(), [204, 404], true), 422, Text::get('errors.player_no_account', ['name' => $name]));
             $account = $response->throw()->json();
